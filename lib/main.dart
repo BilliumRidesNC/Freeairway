@@ -458,7 +458,7 @@ class _MapScreenState extends State<MapScreen> {
               IconButton(icon: const Icon(Icons.close), onPressed: () => setState(() => _selected = null)),
             ],
           ),
-          Text('${w.name} •${w.city}', style: const TextStyle(color: Colors.white70)),
+          Text('${w.name} • ${w.city}', style: const TextStyle(color: Colors.white70)),
           if (w.metar != null) ...[
             const SizedBox(height: 8),
             Container(
@@ -549,4 +549,64 @@ class _MapScreenState extends State<MapScreen> {
                 Expanded(
                   child: TextFormField(
                     initialValue: _gph.toStringAsFixed(1),
-                    keyboardType: TextInputType.number
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: 'GPH', isDense: true, border: OutlineInputBorder()),
+                    onChanged: (v) => setState(() => _gph = double.tryParse(v) ?? _gph),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            for (int i = 0; i < _route.length - 1; i++) ...[
+              Builder(builder: (_) {
+                final a = _route[i];
+                final b = _route[i + 1];
+                final d = distNm(a.pos, b.pos);
+                final tc = trueCourse(a.pos, b.pos);
+                final h = _ktas > 0 ? d / _ktas : 0.0;
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text('${a.id} → ${b.id}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5)),
+                      Text('${tc.toString().padLeft(3, '0')}°  ${d.toStringAsFixed(1)} NM  ${_formatEte(h)}  ${(h * _gph).toStringAsFixed(1)}g',
+                          style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
+                    ],
+                  ),
+                );
+              }),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
+  void _showLayerSheet() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF101820),
+      builder: (_) => Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('BASEMAP', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white54)),
+            const SizedBox(height: 8),
+            for (final entry in [('dark', 'Dark Vector'), ('street', 'Street'), ('sat', 'Satellite')])
+              ListTile(
+                title: Text(entry.$2),
+                trailing: _basemap == entry.$1 ? const Icon(Icons.check, color: Color(0xFF00E5FF)) : null,
+                onTap: () {
+                  setState(() => _basemap = entry.$1);
+                  Navigator.pop(context);
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
