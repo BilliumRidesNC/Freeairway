@@ -2,6 +2,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
+import 'dart:convert';
+import 'package:http/http.dart' as http;
 
 void main() => runApp(const FreeAirwayApp());
 
@@ -165,6 +167,65 @@ class MapScreen extends StatefulWidget {
 }
 
 class _MapScreenState extends State<MapScreen> {
+    Map<String, Map<String, dynamic>> _liveWx = {};
+  bool _loadingWx = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _fetchLiveMetars();
+  }
+
+  Future<void> _fetchLiveMetars() async {
+    final ids = kWaypoints.where((w) => !w.isVor).map((w) => w.id).join(',');
+    final url = Uri.parse(
+      'https://aviationweather.gov/api/data/metar?ids=$ids&format=json',
+    );
+    setState(() => _loadingWx = true);
+    try {
+      final res = await http.get(url, headers: {'User-Agent': 'FreeAirway/0.1'});
+      if (res.statusCode == 200) {
+        final List data = jsonDecode(res.body);
+        final updated = <String, Map<String, dynamic>>{};
+        for (final item in data) {
+          final icao = item['icaoId'] as String?;
+          if (icao != null) updated[icao] = Map<String, dynamic>.from(item);
+        }
+        setState(() => _liveWx = updated);
+      }
+    } catch (_) {
+      // Keep mock/last-known values if offline or blocked
+    } finally {
+      if (mounted) setState(() => _loadingWx = false);
+    }
+  }
+
+  String? _flightCatFor(Waypoint w) =>
+      _liveWx[w.id]?['fltCat'] as String? ?? w.flightCat;
+
+  String? _metarFor(Waypoint w) =>
+      _liveWx[w.id]?['rawOb'] as String? ?? w.metar;
+
+  String _windFor(Waypoint w) {
+    final wx = _liveWx[w.id];
+    if (wx == null) return w.wind ?? '—';
+    final dir = wx['wdir'] ?? 'VRB';
+    final spd = wx['wspd'] ?? 0;
+    final gst = wx['wgst'];
+    return gst != null ? '$dir° at ${spd}G$gst kt' : '$dir° at $spd kt';
+  }
+
+  String _altimFor(Waypoint w) {
+    final hpa = _liveWx[w.id]?['altim'];
+    if (hpa == null) return w.altimeter ?? '—';
+    final inHg = (hpa * 0.02953).toStringAsFixed(2);
+    return '$inHg inHg';
+  }
+
+  String _visFor(Waypoint w) {
+    final vis = _liveWx[w.id]?['visib'];
+    return vis != null ? '$vis SM' : (w.visibility ?? '—');
+  }
   final MapController _mapCtrl = MapController();
   bool _showWarning = true;
   bool _tapToAdd = false;
@@ -451,7 +512,7 @@ class _MapScreenState extends State<MapScreen> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                 decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(5)),
-                child: Text(w.isVor ? 'VORTAC' : (w.flightCat ?? ''),
+                child: Text(w.isVor ? 'VORTAC' : (_flightCatFor(w) ?? ''),
                     style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.black)),
               ),
               const Spacer(),
@@ -465,14 +526,14 @@ class _MapScreenState extends State<MapScreen> {
               width: double.infinity,
               padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(color: const Color(0xFF070B0E), borderRadius: BorderRadius.circular(8)),
-              child: Text(w.metar!, style: const TextStyle(fontFamily: 'monospace', fontSize: 11.5, color: Color(0xFFFCD34D))),
+              child: Text(_metarFor(w)!, style: const TextStyle(fontFamily: 'monospace', fontSize: 11.5, color: Color(0xFFFCD34D))),
             ),
             const SizedBox(height: 8),
             Wrap(
               spacing: 16, runSpacing: 6,
               children: [
-                _stat('WIND', w.wind!), _stat('ALTIMETER', w.altimeter!),
-                _stat('VIS', w.visibility!), _stat('CEILING', w.ceiling!),
+                _stat('WIND', _windFor(w)), _stat('ALTIMETER', _altimFor(w)),
+                _stat('VIS', _visFor(w)), _stat('CEILING', w.ceiling!),
                 _stat('RWY', w.runway!), _stat('FREQ', w.freq!),
               ],
             ),
