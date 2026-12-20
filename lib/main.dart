@@ -1,0 +1,552 @@
+import 'dart:math' as math;
+import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
+
+void main() => runApp(const FreeAirwayApp());
+
+class FreeAirwayApp extends StatelessWidget {
+  const FreeAirwayApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'FreeAirway',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData.dark().copyWith(
+        scaffoldBackgroundColor: const Color(0xFF0A0F14),
+        colorScheme: const ColorScheme.dark(
+          primary: Color(0xFF00E5FF),
+          secondary: Color(0xFFFF2EE6),
+          surface: Color(0xFF101820),
+        ),
+      ),
+      home: const MapScreen(),
+    );
+  }
+}
+
+class Waypoint {
+  final String id;
+  final String name;
+  final String city;
+  final bool isVor;
+  final LatLng pos;
+  final String? flightCat; // VFR, MVFR, IFR, LIFR
+  final String? metar;
+  final String? wind;
+  final String? altimeter;
+  final String? visibility;
+  final String? ceiling;
+  final String? runway;
+  final String? freq;
+  final String? elev;
+
+  const Waypoint({
+    required this.id,
+    required this.name,
+    required this.city,
+    required this.isVor,
+    required this.pos,
+    this.flightCat,
+    this.metar,
+    this.wind,
+    this.altimeter,
+    this.visibility,
+    this.ceiling,
+    this.runway,
+    this.freq,
+    this.elev,
+  });
+}
+
+const List<Waypoint> kWaypoints = [
+  Waypoint(
+    id: 'KHBI', name: 'Asheboro Regional', city: 'Asheboro, NC', isVor: false,
+    pos: LatLng(35.6545, -79.8947), flightCat: 'VFR',
+    metar: 'MOCK METAR KHBI 201755Z AUTO 24008KT 10SM FEW055 12/02 A3012 RMK A02',
+    wind: '240° at 8 kt', altimeter: '30.12 inHg', visibility: '10 SM',
+    ceiling: 'None (FEW 5,500)', runway: '5,501 ft', freq: '122.800', elev: '671 ft',
+  ),
+  Waypoint(
+    id: 'KGSO', name: 'Piedmont Triad Intl', city: 'Greensboro, NC', isVor: false,
+    pos: LatLng(36.0978, -79.9373), flightCat: 'MVFR',
+    metar: 'MOCK METAR KGSO 201754Z 22010KT 5SM BR BKN022 11/08 A3010',
+    wind: '220° at 10 kt', altimeter: '30.10 inHg', visibility: '5 SM mist',
+    ceiling: 'BKN 2,200', runway: '10,001 ft', freq: '119.100', elev: '926 ft',
+  ),
+  Waypoint(
+    id: 'KINT', name: 'Smith Reynolds', city: 'Winston-Salem, NC', isVor: false,
+    pos: LatLng(36.1337, -80.2220), flightCat: 'IFR',
+    metar: 'MOCK METAR KINT 201754Z 21007KT 2SM BR OVC007 10/09 A3009 RMK A02',
+    wind: '210° at 7 kt', altimeter: '30.09 inHg', visibility: '2 SM mist',
+    ceiling: 'OVC 700', runway: '6,655 ft', freq: '123.750', elev: '969 ft',
+  ),
+  Waypoint(
+    id: 'KRDU', name: 'Raleigh-Durham Intl', city: 'Raleigh, NC', isVor: false,
+    pos: LatLng(35.8776, -78.7875), flightCat: 'VFR',
+    metar: 'MOCK METAR KRDU 201751Z 23009KT 10SM FEW060 13/03 A3013',
+    wind: '230° at 9 kt', altimeter: '30.13 inHg', visibility: '10 SM',
+    ceiling: 'None (FEW 6,000)', runway: '10,000 ft', freq: '127.450', elev: '435 ft',
+  ),
+  Waypoint(
+    id: 'KCLT', name: 'Charlotte Douglas Intl', city: 'Charlotte, NC', isVor: false,
+    pos: LatLng(35.2140, -80.9431), flightCat: 'VFR',
+    metar: 'MOCK METAR KCLT 201752Z 23012G19KT 10SM BKN045 14/04 A3011',
+    wind: '230° at 12G19 kt', altimeter: '30.11 inHg', visibility: '10 SM',
+    ceiling: 'BKN 4,500', runway: '10,000 ft', freq: '118.100', elev: '748 ft',
+  ),
+  Waypoint(
+    id: 'KBUY', name: 'Burlington-Alamance', city: 'Burlington, NC', isVor: false,
+    pos: LatLng(36.0485, -79.4749), flightCat: 'MVFR',
+    metar: 'MOCK METAR KBUY 201755Z AUTO 24006KT 4SM BR SCT020 BKN030 11/08 A3011',
+    wind: '240° at 6 kt', altimeter: '30.11 inHg', visibility: '4 SM mist',
+    ceiling: 'BKN 3,000', runway: '6,405 ft', freq: '122.700', elev: '617 ft',
+  ),
+  Waypoint(
+    id: 'KEXX', name: 'Davidson County', city: 'Lexington, NC', isVor: false,
+    pos: LatLng(35.7811, -80.3038), flightCat: 'LIFR',
+    metar: 'MOCK METAR KEXX 201755Z AUTO 20004KT 0.5SM FG OVC003 09/09 A3008',
+    wind: '200° at 4 kt', altimeter: '30.08 inHg', visibility: '0.5 SM fog',
+    ceiling: 'OVC 300', runway: '5,004 ft', freq: '122.800', elev: '733 ft',
+  ),
+  Waypoint(
+    id: 'KSOP', name: 'Moore County', city: 'Pinehurst, NC', isVor: false,
+    pos: LatLng(35.2376, -79.3888), flightCat: 'VFR',
+    metar: 'MOCK METAR KSOP 201755Z AUTO 23007KT 10SM CLR 13/02 A3014',
+    wind: '230° at 7 kt', altimeter: '30.14 inHg', visibility: '10 SM',
+    ceiling: 'Clear', runway: '6,502 ft', freq: '123.000', elev: '461 ft',
+  ),
+  Waypoint(
+    id: 'LIB', name: 'Liberty VORTAC', city: 'Liberty, NC', isVor: true,
+    pos: LatLng(35.8117, -79.6126), freq: '113.00',
+  ),
+  Waypoint(
+    id: 'GSO', name: 'Greensboro VORTAC', city: 'Greensboro, NC', isVor: true,
+    pos: LatLng(36.0457, -79.9764), freq: '116.20',
+  ),
+];
+
+Color catColor(Waypoint w) {
+  if (w.isVor) return const Color(0xFF00E5FF);
+  switch (w.flightCat) {
+    case 'VFR': return const Color(0xFF22C55E);
+    case 'MVFR': return const Color(0xFF3B82F6);
+    case 'IFR': return const Color(0xFFEF4444);
+    case 'LIFR': return const Color(0xFFFF2EE6);
+    default: return Colors.grey;
+  }
+}
+
+double distNm(LatLng a, LatLng b) {
+  const r = 3440.065; // Earth radius in NM
+  final dLat = (b.latitude - a.latitude) * math.pi / 180;
+  final dLon = (b.longitude - a.longitude) * math.pi / 180;
+  final lat1 = a.latitude * math.pi / 180;
+  final lat2 = b.latitude * math.pi / 180;
+  final h = math.pow(math.sin(dLat / 2), 2) +
+      math.cos(lat1) * math.cos(lat2) * math.pow(math.sin(dLon / 2), 2);
+  return 2 * r * math.asin(math.sqrt(h));
+}
+
+int trueCourse(LatLng a, LatLng b) {
+  final lat1 = a.latitude * math.pi / 180;
+  final lat2 = b.latitude * math.pi / 180;
+  final dLon = (b.longitude - a.longitude) * math.pi / 180;
+  final y = math.sin(dLon) * math.cos(lat2);
+  final x = math.cos(lat1) * math.sin(lat2) - math.sin(lat1) * math.cos(lat2) * math.cos(dLon);
+  return ((math.atan2(y, x) * 180 / math.pi) + 360).round() % 360;
+}
+
+class MapScreen extends StatefulWidget {
+  const MapScreen({super.key});
+  @override
+  State<MapScreen> createState() => _MapScreenState();
+}
+
+class _MapScreenState extends State<MapScreen> {
+  final MapController _mapCtrl = MapController();
+  bool _showWarning = true;
+  bool _tapToAdd = false;
+  bool _navLogExpanded = false;
+  String _basemap = 'dark'; // dark, street, sat
+  List<Waypoint> _route = [kWaypoints[0], kWaypoints[8], kWaypoints[4]]; // KHBI -> LIB -> KCLT
+  Waypoint? _selected;
+  double _ktas = 100;
+  double _gph = 5.0;
+  final TextEditingController _identCtrl = TextEditingController();
+
+  String get _tileUrl {
+    switch (_basemap) {
+      case 'street': return 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+      case 'sat': return 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+      default: return 'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png';
+    }
+  }
+
+  void _addByIdent(String raw) {
+    final id = raw.trim().toUpperCase();
+    final match = kWaypoints.where((w) => w.id == id);
+    if (match.isNotEmpty) {
+      setState(() => _route.add(match.first));
+      _identCtrl.clear();
+    }
+  }
+
+  String _formatEte(double hours) {
+    final mins = (hours * 60).round();
+    final h = mins ~/ 60;
+    final m = mins % 60;
+    return '$h:${m.toString().padLeft(2, '0')}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    double totalNm = 0;
+    for (int i = 0; i < _route.length - 1; i++) {
+      totalNm += distNm(_route[i].pos, _route[i + 1].pos);
+    }
+    final totalHours = _ktas > 0 ? totalNm / _ktas : 0.0;
+    final totalFuel = totalHours * _gph;
+
+    return Scaffold(
+      body: Stack(
+        children: [
+          FlutterMap(
+            mapController: _mapCtrl,
+            options: const MapOptions(
+              initialCenter: LatLng(35.7079, -79.8136),
+              initialZoom: 8.2,
+            ),
+            children: [
+              TileLayer(urlTemplate: _tileUrl, userAgentPackageName: 'com.billium.freeairway'),
+              if (_route.length >= 2)
+                PolylineLayer(
+                  polylines: [
+                    Polyline(
+                      points: _route.map((w) => w.pos).toList(),
+                      strokeWidth: 4.0,
+                      color: const Color(0xFFFF2EE6),
+                    ),
+                  ],
+                ),
+              MarkerLayer(
+                markers: kWaypoints.map((w) {
+                  final inRoute = _route.any((r) => r.id == w.id);
+                  final c = catColor(w);
+                  return Marker(
+                    point: w.pos,
+                    width: 72,
+                    height: 52,
+                    child: GestureDetector(
+                      onTap: () {
+                        if (_tapToAdd) {
+                          setState(() => _route.add(w));
+                        } else {
+                          setState(() => _selected = w);
+                        }
+                      },
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                            decoration: BoxDecoration(
+                              color: inRoute ? const Color(0xFFFF2EE6) : const Color(0xCC0A0F14),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text(w.id,
+                                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white)),
+                          ),
+                          const SizedBox(height: 2),
+                          Container(
+                            width: w.isVor ? 16 : 14,
+                            height: w.isVor ? 16 : 14,
+                            decoration: BoxDecoration(
+                              color: c.withOpacity(0.25),
+                              border: Border.all(color: c, width: 2.5),
+                              shape: w.isVor ? BoxShape.rectangle : BoxShape.circle,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+            ],
+          ),
+
+          // Top HUD
+          SafeArea(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (_showWarning)
+                  Container(
+                    margin: const EdgeInsets.fromLTRB(10, 6, 10, 4),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: const Color(0xE6261E07),
+                      border: Border.all(color: const Color(0xFFF59E0B)),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.warning_amber_rounded, color: Color(0xFFF59E0B), size: 18),
+                        const SizedBox(width: 6),
+                        const Expanded(
+                          child: Text('PROTOTYPE — CYCLE EXPIRED — NOT FOR REAL-WORLD NAVIGATION',
+                              style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Color(0xFFFCD34D))),
+                        ),
+                        GestureDetector(
+                          onTap: () => setState(() => _showWarning = false),
+                          child: const Icon(Icons.close, color: Color(0xFFFCD34D), size: 16),
+                        ),
+                      ],
+                    ),
+                  ),
+                Container(
+                  margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xE60E161E),
+                    border: Border.all(color: Colors.white12),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(
+                    children: [
+                      Row(
+                        children: [
+                          const Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('FREEAIRWAY',
+                                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: Color(0xFFFF2EE6), letterSpacing: 1.1)),
+                              Text('FLIGHT PLAN', style: TextStyle(fontSize: 10, color: Colors.white60, letterSpacing: 1)),
+                            ],
+                          ),
+                          const Spacer(),
+                          ElevatedButton.icon(
+                            onPressed: () => setState(() => _tapToAdd = !_tapToAdd),
+                            icon: const Icon(Icons.touch_app, size: 14),
+                            label: const Text('TAP TO ADD', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: _tapToAdd ? const Color(0xFFFF2EE6) : const Color(0xFF1A2633),
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          IconButton(
+                            icon: const Icon(Icons.layers, size: 20),
+                            onPressed: _showLayerSheet,
+                            style: IconButton.styleFrom(backgroundColor: const Color(0xFF1A2633)),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.my_location, size: 20),
+                            onPressed: () => _mapCtrl.move(const LatLng(35.7079, -79.8136), 8.2),
+                            style: IconButton.styleFrom(backgroundColor: const Color(0xFF1A2633)),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: Row(
+                                children: [
+                                  for (int i = 0; i < _route.length; i++) ...[
+                                    if (i > 0)
+                                      const Padding(
+                                        padding: EdgeInsets.symmetric(horizontal: 4),
+                                        child: Icon(Icons.arrow_forward, size: 14, color: Color(0xFFFF2EE6)),
+                                      ),
+                                    InputChip(
+                                      label: Text(_route[i].id, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                                      onDeleted: () => setState(() => _route.removeAt(i)),
+                                      deleteIconColor: Colors.white70,
+                                      backgroundColor: const Color(0xFF1A2633),
+                                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                    ),
+                                  ],
+                                  const SizedBox(width: 6),
+                                  SizedBox(
+                                    width: 72,
+                                    child: TextField(
+                                      controller: _identCtrl,
+                                      textCapitalization: TextCapitalization.characters,
+                                      decoration: const InputDecoration(
+                                        hintText: '+ IDENT',
+                                        hintStyle: TextStyle(fontSize: 11, color: Colors.white54),
+                                        isDense: true,
+                                        border: OutlineInputBorder(),
+                                      ),
+                                      onSubmitted: _addByIdent,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          IconButton(
+                            icon: const Icon(Icons.delete_outline, size: 20),
+                            onPressed: () => setState(() => _route.clear()),
+                            style: IconButton.styleFrom(backgroundColor: const Color(0xFF1A2633)),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                if (_tapToAdd)
+                  Container(
+                    margin: const EdgeInsets.only(top: 4),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                    decoration: BoxDecoration(color: const Color(0xFFFF2EE6), borderRadius: BorderRadius.circular(20)),
+                    child: const Text('TAP AN AIRPORT OR VOR TO ADD IT TO THE ROUTE',
+                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white)),
+                  ),
+              ],
+            ),
+          ),
+
+          // Airport / VOR Detail Card
+          if (_selected != null)
+            Positioned(
+              left: 10, right: 10, bottom: 92,
+              child: _buildSelectedCard(_selected!),
+            ),
+
+          // Collapsible NavLog Drawer
+          Positioned(
+            left: 10, right: 10, bottom: 10,
+            child: _buildNavLog(totalNm, totalHours, totalFuel),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSelectedCard(Waypoint w) {
+    final c = catColor(w);
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xF5101820),
+        border: Border.all(color: Colors.white12),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Text(w.id, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(5)),
+                child: Text(w.isVor ? 'VORTAC' : (w.flightCat ?? ''),
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.black)),
+              ),
+              const Spacer(),
+              IconButton(icon: const Icon(Icons.close), onPressed: () => setState(() => _selected = null)),
+            ],
+          ),
+          Text('${w.name} •${w.city}', style: const TextStyle(color: Colors.white70)),
+          if (w.metar != null) ...[
+            const SizedBox(height: 8),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(color: const Color(0xFF070B0E), borderRadius: BorderRadius.circular(8)),
+              child: Text(w.metar!, style: const TextStyle(fontFamily: 'monospace', fontSize: 11.5, color: Color(0xFFFCD34D))),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 16, runSpacing: 6,
+              children: [
+                _stat('WIND', w.wind!), _stat('ALTIMETER', w.altimeter!),
+                _stat('VIS', w.visibility!), _stat('CEILING', w.ceiling!),
+                _stat('RWY', w.runway!), _stat('FREQ', w.freq!),
+              ],
+            ),
+          ] else ...[
+            const SizedBox(height: 8),
+            _stat('FREQUENCY', w.freq!),
+          ],
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton(
+              onPressed: () => setState(() {
+                _route.add(w);
+                _selected = null;
+              }),
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFFF2EE6), foregroundColor: Colors.white),
+              child: Text('+ ADD ${w.id} TO ROUTE', style: const TextStyle(fontWeight: FontWeight.bold)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _stat(String label, String val) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(label, style: const TextStyle(fontSize: 9.5, color: Colors.white54)),
+          Text(val, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+        ],
+      );
+
+  Widget _buildNavLog(double totalNm, double totalHours, double totalFuel) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xF50E161E),
+        border: Border.all(color: Colors.white12),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          GestureDetector(
+            onTap: () => setState(() => _navLogExpanded = !_navLogExpanded),
+            child: Row(
+              children: [
+                const Text('NAVLOG', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w900, color: Color(0xFF00E5FF))),
+                const SizedBox(width: 14),
+                _stat('DIST', '${totalNm.toStringAsFixed(1)} NM'),
+                const SizedBox(width: 14),
+                _stat('ETE', _formatEte(totalHours)),
+                const SizedBox(width: 14),
+                _stat('FUEL', '${totalFuel.toStringAsFixed(1)} gal'),
+                const Spacer(),
+                Icon(_navLogExpanded ? Icons.keyboard_arrow_down : Icons.keyboard_arrow_up),
+              ],
+            ),
+          ),
+          if (_navLogExpanded) ...[
+            const Divider(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: TextFormField(
+                    initialValue: _ktas.toStringAsFixed(0),
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: 'KTAS', isDense: true, border: OutlineInputBorder()),
+                    onChanged: (v) => setState(() => _ktas = double.tryParse(v) ?? _ktas),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextFormField(
+                    initialValue: _gph.toStringAsFixed(1),
+                    keyboardType: TextInputType.number
