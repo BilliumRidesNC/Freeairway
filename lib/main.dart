@@ -180,7 +180,7 @@ class _MapScreenState extends State<MapScreen> {
     switch (_basemap) {
       case 'street': return 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
       case 'sat': return 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
-      default: return 'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png';
+      default: return 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
     }
   }
 
@@ -417,13 +417,13 @@ class _MapScreenState extends State<MapScreen> {
           // Airport / VOR Detail Card
           if (_selected != null)
             Positioned(
-              left: 10, right: 10, bottom: 92,
+              left: 10, right: 10, bottom: 92 + MediaQuery.of(context).padding.bottom,
               child: _buildSelectedCard(_selected!),
             ),
 
           // Collapsible NavLog Drawer
           Positioned(
-            left: 10, right: 10, bottom: 10,
+            left: 10, right: 10, bottom: 10 + MediaQuery.of(context).padding.bottom,
             child: _buildNavLog(totalNm, totalHours, totalFuel),
           ),
         ],
