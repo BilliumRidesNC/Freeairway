@@ -1,9 +1,9 @@
+import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
-import 'package:latlong2/latlong.dart';
-import 'dart:convert';
 import 'package:http/http.dart' as http;
+import 'package:latlong2/latlong.dart';
 
 void main() => runApp(const FreeAirwayApp());
 
@@ -129,17 +129,6 @@ const List<Waypoint> kWaypoints = [
   ),
 ];
 
-Color catColor(Waypoint w) {
-  if (w.isVor) return const Color(0xFF00E5FF);
-  switch (w.flightCat) {
-    case 'VFR': return const Color(0xFF22C55E);
-    case 'MVFR': return const Color(0xFF3B82F6);
-    case 'IFR': return const Color(0xFFEF4444);
-    case 'LIFR': return const Color(0xFFFF2EE6);
-    default: return Colors.grey;
-  }
-}
-
 double distNm(LatLng a, LatLng b) {
   const r = 3440.065; // Earth radius in NM
   final dLat = (b.latitude - a.latitude) * math.pi / 180;
@@ -167,13 +156,31 @@ class MapScreen extends StatefulWidget {
 }
 
 class _MapScreenState extends State<MapScreen> {
-    Map<String, Map<String, dynamic>> _liveWx = {};
+  Map<String, Map<String, dynamic>> _liveWx = {};
   bool _loadingWx = false;
+  DateTime? _lastWxFetch;
+
+  final MapController _mapCtrl = MapController();
+  bool _showWarning = true;
+  bool _tapToAdd = false;
+  bool _navLogExpanded = false;
+  String _basemap = 'dark'; // dark, street, sat
+  final List<Waypoint> _route = [kWaypoints[0], kWaypoints[8], kWaypoints[4]]; // KHBI -> LIB -> KCLT
+  Waypoint? _selected;
+  double _ktas = 100;
+  double _gph = 5.0;
+  final TextEditingController _identCtrl = TextEditingController();
 
   @override
   void initState() {
     super.initState();
     _fetchLiveMetars();
+  }
+
+  @override
+  void dispose() {
+    _identCtrl.dispose();
+    super.dispose();
   }
 
   Future<void> _fetchLiveMetars() async {
@@ -191,13 +198,25 @@ class _MapScreenState extends State<MapScreen> {
           final icao = item['icaoId'] as String?;
           if (icao != null) updated[icao] = Map<String, dynamic>.from(item);
         }
-        setState(() => _liveWx = updated);
+        if (mounted) {
+          setState(() {
+            _liveWx = updated;
+            _lastWxFetch = DateTime.now().toUtc();
+          });
+        }
       }
     } catch (_) {
       // Keep mock/last-known values if offline or blocked
     } finally {
       if (mounted) setState(() => _loadingWx = false);
     }
+  }
+
+  String _wxTimestampLabel() {
+    if (_lastWxFetch == null) return 'MOCK';
+    final hh = _lastWxFetch!.hour.toString().padLeft(2, '0');
+    final mm = _lastWxFetch!.minute.toString().padLeft(2, '0');
+    return 'WX ${hh}${mm}Z';
   }
 
   String? _flightCatFor(Waypoint w) =>
@@ -221,10 +240,12 @@ class _MapScreenState extends State<MapScreen> {
     final inHg = (hpa * 0.02953).toStringAsFixed(2);
     return '$inHg inHg';
   }
+
   String _visFor(Waypoint w) {
     final vis = _liveWx[w.id]?['visib'];
     return vis != null ? '$vis SM' : (w.visibility ?? '—');
   }
+
   String _ceilingFor(Waypoint w) {
     final clouds = _liveWx[w.id]?['clouds'];
     if (clouds is! List || clouds.isEmpty) {
@@ -246,29 +267,27 @@ class _MapScreenState extends State<MapScreen> {
   Color _liveCatColor(Waypoint w) {
     if (w.isVor) return Colors.cyanAccent;
     switch (_flightCatFor(w)) {
-      case 'VFR': return Colors.greenAccent;
-      case 'MVFR': return Colors.lightBlueAccent;
-      case 'IFR': return Colors.redAccent;
-      case 'LIFR': return Colors.purpleAccent;
-      default: return Colors.grey;
+      case 'VFR':
+        return Colors.greenAccent;
+      case 'MVFR':
+        return Colors.lightBlueAccent;
+      case 'IFR':
+        return Colors.redAccent;
+      case 'LIFR':
+        return Colors.purpleAccent;
+      default:
+        return Colors.grey;
     }
   }
-  final MapController _mapCtrl = MapController();
-  bool _showWarning = true;
-  bool _tapToAdd = false;
-  bool _navLogExpanded = false;
-  String _basemap = 'dark'; // dark, street, sat
-  List<Waypoint> _route = [kWaypoints[0], kWaypoints[8], kWaypoints[4]]; // KHBI -> LIB -> KCLT
-  Waypoint? _selected;
-  double _ktas = 100;
-  double _gph = 5.0;
-  final TextEditingController _identCtrl = TextEditingController();
 
   String get _tileUrl {
     switch (_basemap) {
-      case 'street': return 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
-      case 'sat': return 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
-      default: return 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+      case 'street':
+        return 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+      case 'sat':
+        return 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+      default:
+        return 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
     }
   }
 
@@ -343,8 +362,10 @@ class _MapScreenState extends State<MapScreen> {
                               color: inRoute ? const Color(0xFFFF2EE6) : const Color(0xCC0A0F14),
                               borderRadius: BorderRadius.circular(4),
                             ),
-                            child: Text(w.id,
-                                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white)),
+                            child: Text(
+                              w.id,
+                              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white),
+                            ),
                           ),
                           const SizedBox(height: 2),
                           Container(
@@ -384,8 +405,10 @@ class _MapScreenState extends State<MapScreen> {
                         const Icon(Icons.warning_amber_rounded, color: Color(0xFFF59E0B), size: 18),
                         const SizedBox(width: 6),
                         const Expanded(
-                          child: Text('PROTOTYPE — CYCLE EXPIRED — NOT FOR REAL-WORLD NAVIGATION',
-                              style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Color(0xFFFCD34D))),
+                          child: Text(
+                            'PROTOTYPE — CYCLE EXPIRED — NOT FOR REAL-WORLD NAVIGATION',
+                            style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Color(0xFFFCD34D)),
+                          ),
                         ),
                         GestureDetector(
                           onTap: () => setState(() => _showWarning = false),
@@ -409,9 +432,19 @@ class _MapScreenState extends State<MapScreen> {
                           const Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text('FREEAIRWAY',
-                                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: Color(0xFFFF2EE6), letterSpacing: 1.1)),
-                              Text('FLIGHT PLAN', style: TextStyle(fontSize: 10, color: Colors.white60, letterSpacing: 1)),
+                              Text(
+                                'FREEAIRWAY',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w900,
+                                  color: Color(0xFFFF2EE6),
+                                  letterSpacing: 1.1,
+                                ),
+                              ),
+                              Text(
+                                'FLIGHT PLAN',
+                                style: TextStyle(fontSize: 10, color: Colors.white60, letterSpacing: 1),
+                              ),
                             ],
                           ),
                           const Spacer(),
@@ -441,22 +474,20 @@ class _MapScreenState extends State<MapScreen> {
                             style: IconButton.styleFrom(backgroundColor: const Color(0xFF1A2633)),
                           ),
                           const SizedBox(width: 4),
-IconButton(
-  padding: EdgeInsets.zero,
-  constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-  tooltip: 'Refresh Live METARs',
-  icon: _loadingWx
-      ? const SizedBox(
-          width: 16,
-          height: 16,
-          child: CircularProgressIndicator(strokeWidth: 2),
-        )
-      : const Icon(Icons.refresh, size: 20),
-  onPressed: _fetchLiveMetars,
-  style: IconButton.styleFrom(
-    backgroundColor: const Color(0xFF1A2633),
-  ),
-),
+                          IconButton(
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                            tooltip: 'Refresh Live METARs',
+                            icon: _loadingWx
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                  )
+                                : const Icon(Icons.refresh, size: 20),
+                            onPressed: _fetchLiveMetars,
+                            style: IconButton.styleFrom(backgroundColor: const Color(0xFF1A2633)),
+                          ),
                         ],
                       ),
                       const SizedBox(height: 8),
@@ -516,8 +547,10 @@ IconButton(
                     margin: const EdgeInsets.only(top: 4),
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
                     decoration: BoxDecoration(color: const Color(0xFFFF2EE6), borderRadius: BorderRadius.circular(20)),
-                    child: const Text('TAP AN AIRPORT OR VOR TO ADD IT TO THE ROUTE',
-                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white)),
+                    child: const Text(
+                      'TAP AN AIRPORT OR VOR TO ADD IT TO THE ROUTE',
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white),
+                    ),
                   ),
               ],
             ),
@@ -526,16 +559,37 @@ IconButton(
           // Airport / VOR Detail Card
           if (_selected != null)
             Positioned(
-              left: 10, right: 10, bottom: 92 + MediaQuery.of(context).padding.bottom,
+              left: 10,
+              right: 10,
+              bottom: 92 + MediaQuery.of(context).padding.bottom,
               child: _buildSelectedCard(_selected!),
             ),
 
           // Collapsible NavLog Drawer
           Positioned(
-            left: 10, right: 10, bottom: 10 + MediaQuery.of(context).padding.bottom,
+            left: 10,
+            right: 10,
+            bottom: 10 + MediaQuery.of(context).padding.bottom,
             child: _buildNavLog(totalNm, totalHours, totalFuel),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _catPill(Waypoint w) {
+    final c = _liveCatColor(w);
+    final label = w.isVor ? 'VOR' : (_flightCatFor(w) ?? '—');
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+      decoration: BoxDecoration(
+        color: c.withOpacity(0.2),
+        border: Border.all(color: c, width: 1),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: c),
       ),
     );
   }
@@ -560,8 +614,10 @@ IconButton(
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                 decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(5)),
-                child: Text(w.isVor ? 'VORTAC' : (_flightCatFor(w) ?? ''),
-                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.black)),
+                child: Text(
+                  w.isVor ? 'VORTAC' : (_flightCatFor(w) ?? ''),
+                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.black),
+                ),
               ),
               const Spacer(),
               IconButton(icon: const Icon(Icons.close), onPressed: () => setState(() => _selected = null)),
@@ -574,15 +630,22 @@ IconButton(
               width: double.infinity,
               padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(color: const Color(0xFF070B0E), borderRadius: BorderRadius.circular(8)),
-              child: Text(_metarFor(w)!, style: const TextStyle(fontFamily: 'monospace', fontSize: 11.5, color: Color(0xFFFCD34D))),
+              child: Text(
+                _metarFor(w)!,
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 11.5, color: Color(0xFFFCD34D)),
+              ),
             ),
             const SizedBox(height: 8),
             Wrap(
-              spacing: 16, runSpacing: 6,
+              spacing: 16,
+              runSpacing: 6,
               children: [
-                _stat('WIND', _windFor(w)), _stat('ALTIMETER', _altimFor(w)),
-                _stat('VIS', _visFor(w)), _stat('CEILING', _ceilingFor(w)),
-                _stat('RWY', w.runway!), _stat('FREQ', w.freq!),
+                _stat('WIND', _windFor(w)),
+                _stat('ALTIMETER', _altimFor(w)),
+                _stat('VIS', _visFor(w)),
+                _stat('CEILING', _ceilingFor(w)),
+                _stat('RWY', w.runway!),
+                _stat('FREQ', w.freq!),
               ],
             ),
           ] else ...[
@@ -616,6 +679,7 @@ IconButton(
       );
 
   Widget _buildNavLog(double totalNm, double totalHours, double totalFuel) {
+    final isLive = _lastWxFetch != null;
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -630,7 +694,24 @@ IconButton(
             onTap: () => setState(() => _navLogExpanded = !_navLogExpanded),
             child: Row(
               children: [
-                const Text('NAVLOG', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w900, color: Color(0xFF00E5FF))),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text(
+                      'NAVLOG',
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w900, color: Color(0xFF00E5FF)),
+                    ),
+                    Text(
+                      _wxTimestampLabel(),
+                      style: TextStyle(
+                        fontSize: 9,
+                        fontWeight: FontWeight.bold,
+                        color: isLive ? Colors.greenAccent : Colors.amberAccent,
+                      ),
+                    ),
+                  ],
+                ),
                 const SizedBox(width: 14),
                 _stat('DIST', '${totalNm.toStringAsFixed(1)} NM'),
                 const SizedBox(width: 14),
@@ -674,13 +755,24 @@ IconButton(
                 final tc = trueCourse(a.pos, b.pos);
                 final h = _ktas > 0 ? d / _ktas : 0.0;
                 return Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  padding: const EdgeInsets.symmetric(vertical: 4),
                   child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text('${a.id} → ${b.id}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5)),
-                      Text('${tc.toString().padLeft(3, '0')}°  ${d.toStringAsFixed(1)} NM  ${_formatEte(h)}  ${(h * _gph).toStringAsFixed(1)}g',
-                          style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
+                      Text(a.id, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                      const SizedBox(width: 4),
+                      _catPill(a),
+                      const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 4),
+                        child: Icon(Icons.arrow_forward, size: 12, color: Color(0xFFFF2EE6)),
+                      ),
+                      Text(b.id, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                      const SizedBox(width: 4),
+                      _catPill(b),
+                      const Spacer(),
+                      Text(
+                        '${tc.toString().padLeft(3, '0')}°  ${d.toStringAsFixed(1)} NM  ${_formatEte(h)}  ${(h * _gph).toStringAsFixed(1)}g',
+                        style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
+                      ),
                     ],
                   ),
                 );
