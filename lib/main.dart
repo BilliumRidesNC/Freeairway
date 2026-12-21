@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() => runApp(const FreeAirwayApp());
 
@@ -412,6 +413,12 @@ class _MapScreenState extends State<MapScreen> {
   final MapController _mapCtrl = MapController();
   final TextEditingController _searchCtrl = TextEditingController();
 
+  final SharedPreferencesAsync _prefs = SharedPreferencesAsync();
+  static const _kRouteKey = 'freeairway_route_v1';
+  static const _kSnapKey = 'freeairway_snapshot_v1';
+  static const _kKtasKey = 'freeairway_ktas_v1';
+  static const _kGphKey = 'freeairway_gph_v1';
+
   Map<String, StationWeather> _liveWx = {};
   bool _loadingWx = false;
   bool _demoMode = false;
@@ -436,6 +443,7 @@ class _MapScreenState extends State<MapScreen> {
   @override
   void initState() {
     super.initState();
+    _loadPersistedState();
     _fetchLiveMetars();
   }
 
@@ -445,10 +453,58 @@ class _MapScreenState extends State<MapScreen> {
     super.dispose();
   }
 
+  Future<void> _loadPersistedState() async {
+    final routeIds = await _prefs.getStringList(_kRouteKey);
+    final snapRaw = await _prefs.getString(_kSnapKey);
+    final ktas = await _prefs.getDouble(_kKtasKey);
+    final gph = await _prefs.getDouble(_kGphKey);
+
+    if (!mounted) return;
+    setState(() {
+      if (routeIds != null && routeIds.isNotEmpty) {
+        _route
+          ..clear()
+          ..addAll(
+            routeIds
+                .map((id) => kWaypoints.where((w) => w.id == id))
+                .where((m) => m.isNotEmpty)
+                .map((m) => m.first),
+          );
+      }
+      if (snapRaw != null) {
+        try {
+          _snapshot = RouteSnapshot.fromJson(
+            jsonDecode(snapRaw) as Map<String, dynamic>,
+          );
+        } catch (_) {
+          _snapshot = null;
+        }
+      }
+      if (ktas != null && ktas.isFinite && ktas > 0) _ktas = ktas;
+      if (gph != null && gph.isFinite && gph > 0) _gph = gph;
+    });
+  }
+
+  Future<void> _persistState() async {
+    await _prefs.setStringList(_kRouteKey, _route.map((w) => w.id).toList());
+    if (_snapshot != null) {
+      await _prefs.setString(_kSnapKey, jsonEncode(_snapshot!.toJson()));
+    } else {
+      await _prefs.remove(_kSnapKey);
+    }
+    if (_ktas != null) {
+      await _prefs.setDouble(_kKtasKey, _ktas!);
+    }
+    if (_gph != null) {
+      await _prefs.setDouble(_kGphKey, _gph!);
+    }
+  }
+
   void _addWaypointSafely(Waypoint w, {bool showSnack = false}) {
     if (_route.isNotEmpty && _route.last.id == w.id) return;
     final insertIndex = _route.length;
     setState(() => _route.add(w));
+    _persistState();
     if (showSnack && mounted) {
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
       ScaffoldMessenger.of(context).showSnackBar(
@@ -459,6 +515,7 @@ class _MapScreenState extends State<MapScreen> {
             onPressed: () {
               if (insertIndex < _route.length && _route[insertIndex].id == w.id) {
                 setState(() => _route.removeAt(insertIndex));
+                _persistState();
               }
             },
           ),
@@ -501,6 +558,7 @@ class _MapScreenState extends State<MapScreen> {
         wxByStation: wxMap,
       );
     });
+    _persistState();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text('Snapshot saved at ${_snapshot!.savedTimeLabel}'),
@@ -748,7 +806,7 @@ class _MapScreenState extends State<MapScreen> {
     _mapCtrl.fitCamera(
       CameraFit.bounds(
         bounds: bounds,
-        padding: const EdgeInsets.fromLTRB(48, 120, 64, 210),
+        padding: const EdgeInsets.fromLTRB(48, 120, 76, 210),
       ),
     );
   }
@@ -764,6 +822,7 @@ class _MapScreenState extends State<MapScreen> {
       _highlightedLegIndex = null;
       _activeTab = _SheetTab.route;
     });
+    _persistState();
     _fitRoute();
   }
 
@@ -775,6 +834,7 @@ class _MapScreenState extends State<MapScreen> {
       _route.insert(target, item);
       _highlightedLegIndex = null;
     });
+    _persistState();
   }
 
   void _removeAtWithUndo(int index) {
@@ -783,6 +843,7 @@ class _MapScreenState extends State<MapScreen> {
       _route.removeAt(index);
       _highlightedLegIndex = null;
     });
+    _persistState();
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -794,6 +855,7 @@ class _MapScreenState extends State<MapScreen> {
               final target = index <= _route.length ? index : _route.length;
               _route.insert(target, removed);
             });
+            _persistState();
           },
         ),
         duration: const Duration(seconds: 4),
@@ -1459,11 +1521,14 @@ class _MapScreenState extends State<MapScreen> {
             ),
             const SizedBox(width: 8),
             TextButton.icon(
-              onPressed: () => setState(() {
-                _route.clear();
-                _highlightedLegIndex = null;
-                _snapshot = null;
-              }),
+              onPressed: () {
+                setState(() {
+                  _route.clear();
+                  _highlightedLegIndex = null;
+                  _snapshot = null;
+                });
+                _persistState();
+              },
               icon: const Icon(Icons.delete_outline, size: 16),
               label: const Text('Clear'),
             ),
@@ -1492,6 +1557,7 @@ class _MapScreenState extends State<MapScreen> {
                 onChanged: (v) {
                   final parsed = double.tryParse(v);
                   setState(() => _ktas = (parsed != null && parsed.isFinite && parsed > 0) ? parsed : null);
+                  _persistState();
                 },
               ),
             ),
@@ -1508,6 +1574,7 @@ class _MapScreenState extends State<MapScreen> {
                 onChanged: (v) {
                   final parsed = double.tryParse(v);
                   setState(() => _gph = (parsed != null && parsed.isFinite && parsed > 0) ? parsed : null);
+                  _persistState();
                 },
               ),
             ),
