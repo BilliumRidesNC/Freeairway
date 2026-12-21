@@ -88,7 +88,11 @@ class StationWeather {
     if (isDemo) return WxFreshness.demo;
     if (obsTime == null) return WxFreshness.unavailable;
     final age = DateTime.now().toUtc().difference(obsTime!);
-    return age.inMinutes <= 90 ? WxFreshness.current : WxFreshness.stale;
+    // Allow small clock-skew buffer (-5 min); reject far-future or >90m old
+    if (age.inMinutes >= -5 && age.inMinutes <= 90) {
+      return WxFreshness.current;
+    }
+    return WxFreshness.stale;
   }
 
   String get obsLabel {
@@ -97,6 +101,30 @@ class StationWeather {
     final mm = obsTime!.minute.toString().padLeft(2, '0');
     return '${hh}${mm}Z';
   }
+
+  Map<String, dynamic> toJson() => {
+        'stationId': stationId,
+        'fltCat': fltCat,
+        'rawOb': rawOb,
+        'wind': wind,
+        'altimeter': altimeter,
+        'visibility': visibility,
+        'ceiling': ceiling,
+        'obsTime': obsTime?.toUtc().toIso8601String(),
+        'isDemo': isDemo,
+      };
+
+  factory StationWeather.fromJson(Map<String, dynamic> j) => StationWeather(
+        stationId: j['stationId'] as String,
+        fltCat: j['fltCat'] as String?,
+        rawOb: j['rawOb'] as String?,
+        wind: j['wind'] as String?,
+        altimeter: j['altimeter'] as String?,
+        visibility: j['visibility'] as String?,
+        ceiling: j['ceiling'] as String?,
+        obsTime: j['obsTime'] != null ? DateTime.tryParse(j['obsTime'] as String)?.toUtc() : null,
+        isDemo: (j['isDemo'] as bool?) ?? false,
+      );
 }
 
 class RouteSnapshot {
@@ -123,6 +151,27 @@ class RouteSnapshot {
     final mm = savedAt.minute.toString().padLeft(2, '0');
     return '${hh}${mm}Z';
   }
+
+  Map<String, dynamic> toJson() => {
+        'savedAt': savedAt.toUtc().toIso8601String(),
+        'waypointIds': waypointIds,
+        'ktas': ktas,
+        'gph': gph,
+        'totalNm': totalNm,
+        'totalFuel': totalFuel,
+        'wxByStation': wxByStation.map((k, v) => MapEntry(k, v.toJson())),
+      };
+
+  factory RouteSnapshot.fromJson(Map<String, dynamic> j) => RouteSnapshot(
+        savedAt: DateTime.tryParse(j['savedAt'] as String? ?? '')?.toUtc() ?? DateTime.now().toUtc(),
+        waypointIds: List<String>.from(j['waypointIds'] as List? ?? const []),
+        ktas: (j['ktas'] as num?)?.toDouble(),
+        gph: (j['gph'] as num?)?.toDouble(),
+        totalNm: (j['totalNm'] as num?)?.toDouble() ?? 0.0,
+        totalFuel: (j['totalFuel'] as num?)?.toDouble(),
+        wxByStation: (j['wxByStation'] as Map<String, dynamic>? ?? const {})
+            .map((k, v) => MapEntry(k, StationWeather.fromJson(v as Map<String, dynamic>))),
+      );
 }
 
 class DiffItem {
@@ -282,7 +331,7 @@ const List<Waypoint> kWaypoints = [
     pos: LatLng(36.3612, -78.5294), runway: '5,000 ft', freq: '122.800', elev: '532 ft',
   ),
 
-  // Statewide VOR / VORTACs (verify frequencies against current FAA NASR cycle)
+  // Statewide VOR / VORTACs (verify all against 28-day FAA NASR CSV import)
   Waypoint(
     id: 'LIB', name: 'Liberty VORTAC', city: 'Liberty, NC', isVor: true,
     pos: LatLng(35.8117, -79.6126), freq: '113.00',
@@ -295,9 +344,10 @@ const List<Waypoint> kWaypoints = [
     id: 'RDU', name: 'Raleigh VORTAC', city: 'Raleigh, NC', isVor: true,
     pos: LatLng(35.8725, -78.7833), freq: '117.20',
   ),
+  // Fixed: Fayetteville VOR/DME frequency is 114.85 MHz (Chan 95Y)
   Waypoint(
     id: 'FAY', name: 'Fayetteville VOR/DME', city: 'Fayetteville, NC', isVor: true,
-    pos: LatLng(34.9855, -78.8751), freq: '108.80',
+    pos: LatLng(34.9855, -78.8751), freq: '114.85',
   ),
   Waypoint(
     id: 'CLT', name: 'Charlotte VOR/DME', city: 'Charlotte, NC', isVor: true,
@@ -319,9 +369,10 @@ const List<Waypoint> kWaypoints = [
     id: 'TYI', name: 'Tar River VORTAC', city: 'Rocky Mount, NC', isVor: true,
     pos: LatLng(35.9767, -77.7033), freq: '117.80',
   ),
+  // Fixed: Cofield NC is CVI (OTT is in Maryland); verify status against NASR
   Waypoint(
-    id: 'OTT', name: 'Cofield VORTAC', city: 'Elizabeth City, NC', isVor: true,
-    pos: LatLng(36.3742, -76.8733), freq: '114.60',
+    id: 'CVI', name: 'Cofield VORTAC', city: 'Cofield, NC', isVor: true,
+    pos: LatLng(36.3742, -76.8733), freq: 'N/A (verify NASR)',
   ),
 ];
 
@@ -394,16 +445,26 @@ class _MapScreenState extends State<MapScreen> {
     super.dispose();
   }
 
-  // Hook ready for shared_preferences in Phase 4
-  Map<String, dynamic> _serializeState() => {
-        'route': _route.map((w) => w.id).toList(),
-        'ktas': _ktas,
-        'gph': _gph,
-      };
-
-  void _addWaypointSafely(Waypoint w) {
-    if (_route.isEmpty || _route.last.id != w.id) {
-      _route.add(w);
+  void _addWaypointSafely(Waypoint w, {bool showSnack = false}) {
+    if (_route.isNotEmpty && _route.last.id == w.id) return;
+    final insertIndex = _route.length;
+    setState(() => _route.add(w));
+    if (showSnack && mounted) {
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Added ${w.id} to route'),
+          action: SnackBarAction(
+            label: 'UNDO',
+            onPressed: () {
+              if (insertIndex < _route.length && _route[insertIndex].id == w.id) {
+                setState(() => _route.removeAt(insertIndex));
+              }
+            },
+          ),
+          duration: const Duration(seconds: 3),
+        ),
+      );
     }
   }
 
@@ -448,11 +509,41 @@ class _MapScreenState extends State<MapScreen> {
     );
   }
 
+  bool _sameOrder(List<String> a, List<String> b) {
+    if (a.length != b.length) return false;
+    for (int i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
   List<DiffItem> _computeDiffs(double totalNm, double? totalFuel) {
     final snap = _snapshot;
     if (snap == null) return const [];
     final diffs = <DiffItem>[];
 
+    // 1. Compare route waypoint order directly (catches reversals & reorders)
+    final currentIds = _route.map((w) => w.id).toList();
+    if (!_sameOrder(snap.waypointIds, currentIds)) {
+      diffs.add(DiffItem(
+        title: 'Route order changed',
+        detail: '${snap.waypointIds.join(' → ')}  ⇒  ${currentIds.join(' → ')}',
+        isWarning: false,
+      ));
+    }
+
+    // 2. Compare aircraft performance inputs directly
+    if (snap.ktas != _ktas || snap.gph != _gph) {
+      diffs.add(DiffItem(
+        title: 'Aircraft inputs changed',
+        detail:
+            '${snap.ktas?.toStringAsFixed(0) ?? '—'} KTAS / ${snap.gph?.toStringAsFixed(1) ?? '—'} GPH  ⇒  '
+            '${_ktas?.toStringAsFixed(0) ?? '—'} KTAS / ${_gph?.toStringAsFixed(1) ?? '—'} GPH',
+        isWarning: false,
+      ));
+    }
+
+    // 3. Compare fuel estimate shift
     if (snap.totalFuel != null && totalFuel != null) {
       final delta = totalFuel - snap.totalFuel!;
       if (delta.abs() >= 0.2) {
@@ -464,12 +555,16 @@ class _MapScreenState extends State<MapScreen> {
       }
     }
 
+    // 4. Compare actual weather changes only (never flag unchanged reports as diffs)
+    final seenStations = <String>{};
     for (final w in _route.where((w) => !w.isVor)) {
+      if (!seenStations.add(w.weatherId)) continue;
       final oldWx = snap.wxByStation[w.weatherId];
       if (oldWx == null) continue;
       final newWx = _weatherFor(w);
 
-      if (newWx.freshness == WxFreshness.unavailable) {
+      if (oldWx.freshness != WxFreshness.unavailable &&
+          newWx.freshness == WxFreshness.unavailable) {
         diffs.add(DiffItem(
           title: '${w.id} weather unavailable',
           detail: 'Was ${oldWx.fltCat ?? 'N/A'} (${oldWx.obsLabel})',
@@ -485,12 +580,6 @@ class _MapScreenState extends State<MapScreen> {
         diffs.add(DiffItem(
           title: '${w.id} ceiling changed',
           detail: '${oldWx.ceiling ?? 'N/A'} → ${newWx.ceiling ?? 'N/A'}',
-          isWarning: false,
-        ));
-      } else if (oldWx.obsTime != null && newWx.obsTime == oldWx.obsTime) {
-        diffs.add(DiffItem(
-          title: 'No new report for ${w.id}',
-          detail: 'Still showing ${newWx.obsLabel}',
           isWarning: false,
         ));
       }
@@ -515,7 +604,7 @@ class _MapScreenState extends State<MapScreen> {
     });
     try {
       final res = await http
-          .get(url, headers: {'User-Agent': 'FreeAirway/0.4-alpha'})
+          .get(url, headers: {'User-Agent': 'FreeAirway/0.5-alpha'})
           .timeout(const Duration(seconds: 10));
       if (res.statusCode == 200) {
         final List data = jsonDecode(res.body);
@@ -599,6 +688,7 @@ class _MapScreenState extends State<MapScreen> {
   Color _catColor(Waypoint w, StationWeather wx) {
     if (w.isVor) return const Color(0xFF00E5FF);
     if (wx.freshness == WxFreshness.unavailable) return Colors.grey;
+    if (wx.freshness == WxFreshness.stale) return Colors.amberAccent;
     switch (wx.fltCat) {
       case 'VFR':
         return Colors.greenAccent;
@@ -718,10 +808,10 @@ class _MapScreenState extends State<MapScreen> {
     final exact = kWaypoints.where((w) => w.id.toLowerCase() == q).toList();
     if (exact.isNotEmpty) {
       setState(() {
-        _addWaypointSafely(exact.first);
         _selected = exact.first;
         _activeTab = _SheetTab.route;
       });
+      _addWaypointSafely(exact.first, showSnack: true);
       _searchCtrl.clear();
       return;
     }
@@ -735,43 +825,56 @@ class _MapScreenState extends State<MapScreen> {
 
     if (matches.length == 1) {
       setState(() {
-        _addWaypointSafely(matches.first);
         _selected = matches.first;
         _activeTab = _SheetTab.route;
       });
+      _addWaypointSafely(matches.first, showSnack: true);
       _searchCtrl.clear();
     } else if (matches.length > 1) {
       showModalBottomSheet(
         context: context,
         backgroundColor: const Color(0xFF101820),
         builder: (_) => SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'MATCHES FOR "${raw.trim().toUpperCase()}"',
-                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white54),
-                ),
-                const SizedBox(height: 8),
-                for (final w in matches)
-                  ListTile(
-                    leading: _catPill(w),
-                    title: Text('${w.id} — ${w.name}', style: const TextStyle(fontWeight: FontWeight.bold)),
-                    subtitle: Text(w.city),
-                    onTap: () {
-                      setState(() {
-                        _addWaypointSafely(w);
-                        _selected = w;
-                        _activeTab = _SheetTab.route;
-                      });
-                      _searchCtrl.clear();
-                      Navigator.pop(context);
-                    },
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(context).size.height * 0.55,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${matches.length} MATCHES FOR "${raw.trim().toUpperCase()}"',
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white54),
                   ),
-              ],
+                  const SizedBox(height: 8),
+                  Expanded(
+                    child: ListView.builder(
+                      itemCount: matches.length,
+                      itemBuilder: (_, idx) {
+                        final w = matches[idx];
+                        return ListTile(
+                          leading: _catPill(w),
+                          title: Text('${w.id} — ${w.name}',
+                              style: const TextStyle(fontWeight: FontWeight.bold)),
+                          subtitle: Text(w.city),
+                          onTap: () {
+                            Navigator.pop(context);
+                            setState(() {
+                              _selected = w;
+                              _activeTab = _SheetTab.route;
+                            });
+                            _addWaypointSafely(w, showSnack: true);
+                            _searchCtrl.clear();
+                          },
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -888,6 +991,7 @@ class _MapScreenState extends State<MapScreen> {
                   final inRoute = _route.any((r) => r.id == w.id);
                   final wx = _weatherFor(w);
                   final c = _catColor(w, wx);
+                  final isStale = !w.isVor && wx.freshness == WxFreshness.stale;
                   final displayLabel = showAllLabels || inRoute;
                   return Marker(
                     point: w.pos,
@@ -896,10 +1000,8 @@ class _MapScreenState extends State<MapScreen> {
                     child: GestureDetector(
                       onTap: () {
                         if (_tapToAdd) {
-                          setState(() {
-                            _addWaypointSafely(w);
-                            _activeTab = _SheetTab.route;
-                          });
+                          _addWaypointSafely(w, showSnack: true);
+                          setState(() => _activeTab = _SheetTab.route);
                         } else {
                           setState(() {
                             _selected = w;
@@ -909,7 +1011,7 @@ class _MapScreenState extends State<MapScreen> {
                         }
                       },
                       child: Semantics(
-                        label: '${w.id} ${w.name}',
+                        label: isStale ? '${w.id} ${w.name} stale weather' : '${w.id} ${w.name}',
                         button: true,
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
@@ -922,9 +1024,10 @@ class _MapScreenState extends State<MapScreen> {
                                 decoration: BoxDecoration(
                                   color: inRoute ? const Color(0xFFFF2EE6) : const Color(0xCC0A0F14),
                                   borderRadius: BorderRadius.circular(4),
+                                  border: isStale ? Border.all(color: Colors.amberAccent, width: 1) : null,
                                 ),
                                 child: Text(
-                                  w.id,
+                                  isStale ? '${w.id}!' : w.id,
                                   style: const TextStyle(
                                     fontSize: 10.5,
                                     fontWeight: FontWeight.bold,
@@ -937,7 +1040,10 @@ class _MapScreenState extends State<MapScreen> {
                               height: w.isVor ? 14 : 12,
                               decoration: BoxDecoration(
                                 color: c.withOpacity(0.32),
-                                border: Border.all(color: c, width: 2.5),
+                                border: Border.all(
+                                  color: isStale ? Colors.amberAccent : c,
+                                  width: isStale ? 3.0 : 2.5,
+                                ),
                                 shape: w.isVor ? BoxShape.rectangle : BoxShape.circle,
                               ),
                             ),
@@ -1025,7 +1131,7 @@ class _MapScreenState extends State<MapScreen> {
             ),
           ),
 
-          // Floating Right-Edge Map Controls (lowered to clear search bar)
+          // Floating Right-Edge Map Controls
           Positioned(
             right: 10,
             top: MediaQuery.of(context).padding.top + (_showWarning ? 132 : 76),
@@ -1096,7 +1202,12 @@ class _MapScreenState extends State<MapScreen> {
   Widget _catPill(Waypoint w) {
     final wx = _weatherFor(w);
     final c = _catColor(w, wx);
-    final label = w.isVor ? 'VOR' : (wx.fltCat ?? 'N/A');
+    final isStale = !w.isVor && wx.freshness == WxFreshness.stale;
+    final label = w.isVor
+        ? 'VOR'
+        : isStale
+            ? '${wx.fltCat ?? 'N/A'} • STALE'
+            : (wx.fltCat ?? 'N/A');
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
       decoration: BoxDecoration(
@@ -1172,6 +1283,22 @@ class _MapScreenState extends State<MapScreen> {
               ),
             ),
           ),
+
+          if (_lastWxError != null && !_demoMode)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(top: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: Colors.redAccent.withOpacity(0.18),
+                border: Border.all(color: Colors.redAccent),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(
+                'WX refresh failed: $_lastWxError (showing cached data if available)',
+                style: const TextStyle(fontSize: 10, color: Colors.redAccent),
+              ),
+            ),
 
           if (_sheetExpanded) ...[
             const SizedBox(height: 6),
@@ -1536,10 +1663,8 @@ class _MapScreenState extends State<MapScreen> {
           width: double.infinity,
           child: ElevatedButton(
             onPressed: () {
-              setState(() {
-                _addWaypointSafely(w);
-                _activeTab = _SheetTab.route;
-              });
+              _addWaypointSafely(w, showSnack: true);
+              setState(() => _activeTab = _SheetTab.route);
             },
             style: ElevatedButton.styleFrom(
               backgroundColor: const Color(0xFFFF2EE6),
