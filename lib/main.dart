@@ -63,6 +63,7 @@ class Waypoint {
 }
 
 const List<Waypoint> kWaypoints = [
+  // Piedmont / Triad / Triangle / Charlotte
   Waypoint(
     id: 'KHBI', name: 'Asheboro Regional', city: 'Asheboro, NC', isVor: false,
     pos: LatLng(35.6545, -79.8947), flightCat: 'VFR',
@@ -134,6 +135,36 @@ const List<Waypoint> kWaypoints = [
     ceiling: 'Clear', runway: '7,006 ft', freq: '122.800', elev: '965 ft',
   ),
   Waypoint(
+    id: 'KJQF', name: 'Concord-Padgett Regional', city: 'Concord, NC', isVor: false,
+    pos: LatLng(35.3878, -80.7091), flightCat: 'VFR',
+    metar: 'MOCK METAR KJQF 201755Z AUTO 23010KT 10SM CLR 14/04 A3012',
+    wind: '230° at 10 kt', altimeter: '30.12 inHg', visibility: '10 SM',
+    ceiling: 'Clear', runway: '7,400 ft', freq: '126.250', elev: '705 ft',
+  ),
+  Waypoint(
+    id: 'KRUQ', name: 'Mid-Carolina Regional', city: 'Salisbury, NC', isVor: false,
+    pos: LatLng(35.6457, -80.4856), flightCat: 'VFR',
+    metar: 'MOCK METAR KRUQ 201755Z AUTO 22007KT 10SM CLR 13/03 A3012',
+    wind: '220° at 7 kt', altimeter: '30.12 inHg', visibility: '10 SM',
+    ceiling: 'Clear', runway: '5,501 ft', freq: '122.800', elev: '773 ft',
+  ),
+  Waypoint(
+    id: 'KTTA', name: 'Raleigh Executive Jetport', city: 'Sanford, NC', isVor: false,
+    pos: LatLng(35.5825, -79.1035), flightCat: 'VFR',
+    metar: 'MOCK METAR KTTA 201755Z AUTO 23007KT 10SM CLR 13/03 A3013',
+    wind: '230° at 7 kt', altimeter: '30.13 inHg', visibility: '10 SM',
+    ceiling: 'Clear', runway: '6,500 ft', freq: '122.725', elev: '246 ft',
+  ),
+  Waypoint(
+    id: 'KJNX', name: 'Johnston Regional', city: 'Smithfield, NC', isVor: false,
+    pos: LatLng(35.5407, -78.3894), flightCat: 'VFR',
+    metar: 'MOCK METAR KJNX 201755Z AUTO 22008KT 10SM CLR 14/04 A3014',
+    wind: '220° at 8 kt', altimeter: '30.14 inHg', visibility: '10 SM',
+    ceiling: 'Clear', runway: '5,501 ft', freq: '122.800', elev: '167 ft',
+  ),
+
+  // Sandhills & Southern NC
+  Waypoint(
     id: 'KFAY', name: 'Fayetteville Regional', city: 'Fayetteville, NC', isVor: false,
     pos: LatLng(34.9912, -78.8803), flightCat: 'VFR',
     metar: 'MOCK METAR KFAY 201753Z 21008KT 10SM FEW050 14/05 A3014',
@@ -141,12 +172,72 @@ const List<Waypoint> kWaypoints = [
     ceiling: 'None (FEW 5,000)', runway: '7,709 ft', freq: '118.300', elev: '189 ft',
   ),
   Waypoint(
+    id: 'KLBT', name: 'Lumberton Municipal', city: 'Lumberton, NC', isVor: false,
+    pos: LatLng(34.6095, -79.0609), flightCat: 'VFR',
+    metar: 'MOCK METAR KLBT 201755Z AUTO 21007KT 10SM CLR 15/06 A3015',
+    wind: '210° at 7 kt', altimeter: '30.15 inHg', visibility: '10 SM',
+    ceiling: 'Clear', runway: '5,001 ft', freq: '122.800', elev: '126 ft',
+  ),
+  Waypoint(
+    id: 'KRCZ', name: 'Richmond County', city: 'Rockingham, NC', isVor: false,
+    pos: LatLng(34.8923, -79.7601), flightCat: 'VFR',
+    metar: 'MOCK METAR KRCZ 201755Z AUTO 22008KT 10SM CLR 14/04 A3013',
+    wind: '220° at 8 kt', altimeter: '30.13 inHg', visibility: '10 SM',
+    ceiling: 'Clear', runway: '5,001 ft', freq: '122.700', elev: '358 ft',
+  ),
+  Waypoint(
+    id: 'KMEB', name: 'Laurinburg-Maxton', city: 'Maxton, NC', isVor: false,
+    pos: LatLng(34.7917, -79.3663), flightCat: 'VFR',
+    metar: 'MOCK METAR KMEB 201755Z AUTO 22007KT 10SM CLR 15/05 A3014',
+    wind: '220° at 7 kt', altimeter: '30.14 inHg', visibility: '10 SM',
+    ceiling: 'Clear', runway: '5,500 ft', freq: '122.800', elev: '218 ft',
+  ),
+
+  // Mountains & Foothills
+  Waypoint(
     id: 'KAVL', name: 'Asheville Regional', city: 'Asheville, NC', isVor: false,
     pos: LatLng(35.4362, -82.5418), flightCat: 'VFR',
     metar: 'MOCK METAR KAVL 201754Z 19010KT 10SM SCT060 11/02 A3010',
     wind: '190° at 10 kt', altimeter: '30.10 inHg', visibility: '10 SM',
     ceiling: 'None (SCT 6,000)', runway: '8,001 ft', freq: '121.100', elev: '2,165 ft',
   ),
+  Waypoint(
+    id: 'KHKY', name: 'Hickory Regional', city: 'Hickory, NC', isVor: false,
+    pos: LatLng(35.7412, -81.3896), flightCat: 'VFR',
+    metar: 'MOCK METAR KHKY 201755Z AUTO 21008KT 10SM CLR 12/03 A3011',
+    wind: '210° at 8 kt', altimeter: '30.11 inHg', visibility: '10 SM',
+    ceiling: 'Clear', runway: '6,600 ft', freq: '122.800', elev: '1,189 ft',
+  ),
+  Waypoint(
+    id: 'KTNB', name: 'Boone / Watauga County', city: 'Boone, NC', isVor: false,
+    pos: LatLng(36.1815, -81.5892), flightCat: 'MVFR',
+    metar: 'MOCK METAR KTNB 201755Z AUTO 20012KT 6SM BKN025 08/04 A3009',
+    wind: '200° at 12 kt', altimeter: '30.09 inHg', visibility: '6 SM',
+    ceiling: 'BKN 2,500', runway: '4,300 ft', freq: '122.700', elev: '3,182 ft',
+  ),
+  Waypoint(
+    id: 'KMRN', name: 'Foothills Regional', city: 'Morganton, NC', isVor: false,
+    pos: LatLng(35.8199, -81.6119), flightCat: 'VFR',
+    metar: 'MOCK METAR KMRN 201755Z AUTO 21007KT 10SM CLR 11/03 A3011',
+    wind: '210° at 7 kt', altimeter: '30.11 inHg', visibility: '10 SM',
+    ceiling: 'Clear', runway: '5,000 ft', freq: '122.800', elev: '1,270 ft',
+  ),
+  Waypoint(
+    id: 'KDKV', name: 'Livermore Regional', city: 'Statesville / Mooresville, NC', isVor: false,
+    pos: LatLng(35.9182, -81.9547), flightCat: 'VFR',
+    metar: 'MOCK METAR KDKV 201755Z AUTO 20006KT 10SM CLR 10/02 A3010',
+    wind: '200° at 6 kt', altimeter: '30.10 inHg', visibility: '10 SM',
+    ceiling: 'Clear', runway: '4,400 ft', freq: '122.800', elev: '1,515 ft',
+  ),
+  Waypoint(
+    id: 'KAND', name: 'Western Carolina Regional', city: 'Andrews, NC', isVor: false,
+    pos: LatLng(35.1951, -83.8644), flightCat: 'MVFR',
+    metar: 'MOCK METAR KRHP 201755Z AUTO 18009KT 7SM BKN030 09/03 A3010',
+    wind: '180° at 9 kt', altimeter: '30.10 inHg', visibility: '7 SM',
+    ceiling: 'BKN 3,000', runway: '5,500 ft', freq: '122.800', elev: '1,698 ft',
+  ),
+
+  // Coastal Plain & Outer Banks
   Waypoint(
     id: 'KILM', name: 'Wilmington Intl', city: 'Wilmington, NC', isVor: false,
     pos: LatLng(34.2706, -77.9026), flightCat: 'VFR',
@@ -162,6 +253,71 @@ const List<Waypoint> kWaypoints = [
     ceiling: 'Clear', runway: '3,000 ft', freq: '122.800', elev: '13 ft',
   ),
   Waypoint(
+    id: 'KPGV', name: 'Pitt-Greenville', city: 'Greenville, NC', isVor: false,
+    pos: LatLng(35.6353, -77.3853), flightCat: 'VFR',
+    metar: 'MOCK METAR KPGV 201755Z AUTO 21009KT 10SM CLR 15/07 A3015',
+    wind: '210° at 9 kt', altimeter: '30.15 inHg', visibility: '10 SM',
+    ceiling: 'Clear', runway: '6,500 ft', freq: '122.950', elev: '63 ft',
+  ),
+  Waypoint(
+    id: 'KEWN', name: 'Coastal Carolina Regional', city: 'New Bern, NC', isVor: false,
+    pos: LatLng(35.0730, -77.0429), flightCat: 'VFR',
+    metar: 'MOCK METAR KEWN 201755Z AUTO 20010KT 10SM CLR 16/08 A3016',
+    wind: '200° at 10 kt', altimeter: '30.16 inHg', visibility: '10 SM',
+    ceiling: 'Clear', runway: '6,500 ft', freq: '125.000', elev: '19 ft',
+  ),
+  Waypoint(
+    id: 'KOAJ', name: 'Albert J Ellis', city: 'Jacksonville, NC', isVor: false,
+    pos: LatLng(34.8291, -77.6121), flightCat: 'VFR',
+    metar: 'MOCK METAR KOAJ 201755Z AUTO 20009KT 10SM CLR 16/08 A3016',
+    wind: '200° at 9 kt', altimeter: '30.16 inHg', visibility: '10 SM',
+    ceiling: 'Clear', runway: '7,100 ft', freq: '123.700', elev: '94 ft',
+  ),
+  Waypoint(
+    id: 'KMRH', name: 'Michael J Smith Field', city: 'Beaufort, NC', isVor: false,
+    pos: LatLng(34.7337, -76.6605), flightCat: 'VFR',
+    metar: 'MOCK METAR KMRH 201755Z AUTO 20012KT 10SM CLR 16/09 A3016',
+    wind: '200° at 12 kt', altimeter: '30.16 inHg', visibility: '10 SM',
+    ceiling: 'Clear', runway: '5,406 ft', freq: '122.800', elev: '7 ft',
+  ),
+  Waypoint(
+    id: 'KISO', name: 'Kinston Regional Jetport', city: 'Kinston, NC', isVor: false,
+    pos: LatLng(35.3314, -77.6088), flightCat: 'VFR',
+    metar: 'MOCK METAR KISO 201755Z AUTO 21008KT 10SM CLR 15/07 A3015',
+    wind: '210° at 8 kt', altimeter: '30.15 inHg', visibility: '10 SM',
+    ceiling: 'Clear', runway: '11,500 ft', freq: '122.800', elev: '94 ft',
+  ),
+  Waypoint(
+    id: 'KRWI', name: 'Rocky Mount-Wilson Regional', city: 'Rocky Mount, NC', isVor: false,
+    pos: LatLng(35.8563, -77.8919), flightCat: 'VFR',
+    metar: 'MOCK METAR KRWI 201755Z AUTO 22008KT 10SM CLR 14/05 A3014',
+    wind: '220° at 8 kt', altimeter: '30.14 inHg', visibility: '10 SM',
+    ceiling: 'Clear', runway: '7,100 ft', freq: '122.700', elev: '158 ft',
+  ),
+  Waypoint(
+    id: 'KMQI', name: 'Dare County Regional', city: 'Manteo, NC', isVor: false,
+    pos: LatLng(35.9193, -75.6952), flightCat: 'VFR',
+    metar: 'MOCK METAR KMQI 201755Z AUTO 21013KT 10SM CLR 15/10 A3015',
+    wind: '210° at 13 kt', altimeter: '30.15 inHg', visibility: '10 SM',
+    ceiling: 'Clear', runway: '4,303 ft', freq: '122.800', elev: '14 ft',
+  ),
+  Waypoint(
+    id: 'KSUT', name: 'Cape Fear Regional', city: 'Southport / Oak Island, NC', isVor: false,
+    pos: LatLng(33.9288, -78.0757), flightCat: 'VFR',
+    metar: 'MOCK METAR KSUT 201755Z AUTO 20011KT 10SM CLR 17/10 A3016',
+    wind: '200° at 11 kt', altimeter: '30.16 inHg', visibility: '10 SM',
+    ceiling: 'Clear', runway: '5,500 ft', freq: '122.800', elev: '25 ft',
+  ),
+  Waypoint(
+    id: 'KHNZ', name: 'Henderson-Oxford', city: 'Oxford, NC', isVor: false,
+    pos: LatLng(36.3612, -78.5294), flightCat: 'VFR',
+    metar: 'MOCK METAR KHNZ 201755Z AUTO 22007KT 10SM CLR 13/04 A3013',
+    wind: '220° at 7 kt', altimeter: '30.13 inHg', visibility: '10 SM',
+    ceiling: 'Clear', runway: '5,000 ft', freq: '122.800', elev: '532 ft',
+  ),
+
+  // Statewide VOR / VORTACs
+  Waypoint(
     id: 'LIB', name: 'Liberty VORTAC', city: 'Liberty, NC', isVor: true,
     pos: LatLng(35.8117, -79.6126), freq: '113.00',
   ),
@@ -176,6 +332,30 @@ const List<Waypoint> kWaypoints = [
   Waypoint(
     id: 'FAY', name: 'Fayetteville VOR/DME', city: 'Fayetteville, NC', isVor: true,
     pos: LatLng(34.9855, -78.8751), freq: '108.80',
+  ),
+  Waypoint(
+    id: 'CLT', name: 'Charlotte VOR/DME', city: 'Charlotte, NC', isVor: true,
+    pos: LatLng(35.1916, -80.9557), freq: '115.00',
+  ),
+  Waypoint(
+    id: 'SUG', name: 'Sugarloaf Mountain VORTAC', city: 'Asheville / Hendersonville, NC', isVor: true,
+    pos: LatLng(35.4872, -82.2781), freq: '112.20',
+  ),
+  Waypoint(
+    id: 'ILM', name: 'Wilmington VORTAC', city: 'Wilmington, NC', isVor: true,
+    pos: LatLng(34.3507, -77.8719), freq: '117.00',
+  ),
+  Waypoint(
+    id: 'ISO', name: 'Kinston VORTAC', city: 'Kinston, NC', isVor: true,
+    pos: LatLng(35.3325, -77.6097), freq: '109.60',
+  ),
+  Waypoint(
+    id: 'TYI', name: 'Tar River VORTAC', city: 'Rocky Mount, NC', isVor: true,
+    pos: LatLng(35.9767, -77.7033), freq: '117.80',
+  ),
+  Waypoint(
+    id: 'OTT', name: 'Cofield VORTAC', city: 'Elizabeth City, NC', isVor: true,
+    pos: LatLng(36.3742, -76.8733), freq: '114.60',
   ),
 ];
 
@@ -211,11 +391,12 @@ class _MapScreenState extends State<MapScreen> {
   DateTime? _lastWxFetch;
 
   final MapController _mapCtrl = MapController();
+  double _zoom = 8.2;
   bool _showWarning = true;
   bool _tapToAdd = false;
   bool _navLogExpanded = false;
   String _basemap = 'dark'; // dark, street, sat
-  final List<Waypoint> _route = [kWaypoints[0], kWaypoints[14], kWaypoints[4]]; // KHBI -> LIB -> KCLT
+  final List<Waypoint> _route = [kWaypoints[0], kWaypoints[34], kWaypoints[4]]; // KHBI -> LIB -> KCLT
   Waypoint? _selected;
   double _ktas = 100;
   double _gph = 5.0;
@@ -269,8 +450,6 @@ class _MapScreenState extends State<MapScreen> {
     return 'WX ${hh}${mm}Z';
   }
 
-  // Returns (magneticHeading, groundSpeed) using live wind if available,
-  // with ~9°W magnetic variation for central NC (MH = TC + WCA + 9°).
   ({int mh, double gs, bool usedWind}) _windCorrectedLeg(Waypoint from, int tc) {
     final wx = _liveWx[from.id];
     final wdirRaw = wx?['wdir'];
@@ -370,7 +549,6 @@ class _MapScreenState extends State<MapScreen> {
     final q = raw.trim().toLowerCase();
     if (q.isEmpty) return;
 
-    // 1. Exact ICAO/VOR ID match first
     final exact = kWaypoints.where((w) => w.id.toLowerCase() == q).toList();
     if (exact.isNotEmpty) {
       setState(() => _route.add(exact.first));
@@ -378,7 +556,6 @@ class _MapScreenState extends State<MapScreen> {
       return;
     }
 
-    // 2. Partial match on ID, city, or airport name
     final matches = kWaypoints
         .where((w) =>
             w.id.toLowerCase().contains(q) ||
@@ -452,15 +629,21 @@ class _MapScreenState extends State<MapScreen> {
       totalHours += nav.gs > 0 ? d / nav.gs : 0.0;
     }
     final totalFuel = totalHours * _gph;
+    final showLabels = _zoom >= 8.0;
 
     return Scaffold(
       body: Stack(
         children: [
           FlutterMap(
             mapController: _mapCtrl,
-            options: const MapOptions(
-              initialCenter: LatLng(35.7079, -79.8136),
-              initialZoom: 8.2,
+            options: MapOptions(
+              initialCenter: const LatLng(35.65, -79.4),
+              initialZoom: 7.4,
+              onPositionChanged: (pos, _) {
+                if ((pos.zoom - _zoom).abs() >= 0.25 && mounted) {
+                  setState(() => _zoom = pos.zoom);
+                }
+              },
             ),
             children: [
               TileLayer(urlTemplate: _tileUrl, userAgentPackageName: 'com.billium.freeairway'),
@@ -478,6 +661,7 @@ class _MapScreenState extends State<MapScreen> {
                 markers: kWaypoints.map((w) {
                   final inRoute = _route.any((r) => r.id == w.id);
                   final c = _liveCatColor(w);
+                  final displayLabel = showLabels || inRoute || !w.isVor;
                   return Marker(
                     point: w.pos,
                     width: 72,
@@ -493,21 +677,22 @@ class _MapScreenState extends State<MapScreen> {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                            decoration: BoxDecoration(
-                              color: inRoute ? const Color(0xFFFF2EE6) : const Color(0xCC0A0F14),
-                              borderRadius: BorderRadius.circular(4),
+                          if (displayLabel)
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                              decoration: BoxDecoration(
+                                color: inRoute ? const Color(0xFFFF2EE6) : const Color(0xCC0A0F14),
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: Text(
+                                w.id,
+                                style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Colors.white),
+                              ),
                             ),
-                            child: Text(
-                              w.id,
-                              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white),
-                            ),
-                          ),
                           const SizedBox(height: 2),
                           Container(
-                            width: w.isVor ? 16 : 14,
-                            height: w.isVor ? 16 : 14,
+                            width: w.isVor ? 15 : 13,
+                            height: w.isVor ? 15 : 13,
                             decoration: BoxDecoration(
                               color: c.withOpacity(0.25),
                               border: Border.all(color: c, width: 2.5),
@@ -607,7 +792,7 @@ class _MapScreenState extends State<MapScreen> {
                             padding: EdgeInsets.zero,
                             constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
                             icon: const Icon(Icons.my_location, size: 20),
-                            onPressed: () => _mapCtrl.move(const LatLng(35.7079, -79.8136), 8.2),
+                            onPressed: () => _mapCtrl.move(const LatLng(35.65, -79.4), 7.4),
                             style: IconButton.styleFrom(backgroundColor: const Color(0xFF1A2633)),
                           ),
                           const SizedBox(width: 4),
@@ -651,7 +836,7 @@ class _MapScreenState extends State<MapScreen> {
                                   ],
                                   const SizedBox(width: 6),
                                   SizedBox(
-                                    width: 84,
+                                    width: 100,
                                     child: TextField(
                                       controller: _identCtrl,
                                       textCapitalization: TextCapitalization.characters,
