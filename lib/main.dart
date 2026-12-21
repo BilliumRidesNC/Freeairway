@@ -29,6 +29,10 @@ class FreeAirwayApp extends StatelessWidget {
   }
 }
 
+// ============================================================================
+// PURE DART MODELS & NAV MATH (Ready to extract to lib/models & lib/services)
+// ============================================================================
+
 class Waypoint {
   final String id;
   final String? wxStationId; // Separate from airport ID when needed
@@ -93,6 +97,44 @@ class StationWeather {
     final mm = obsTime!.minute.toString().padLeft(2, '0');
     return '${hh}${mm}Z';
   }
+}
+
+class RouteSnapshot {
+  final DateTime savedAt;
+  final List<String> waypointIds;
+  final double? ktas;
+  final double? gph;
+  final double totalNm;
+  final double? totalFuel;
+  final Map<String, StationWeather> wxByStation;
+
+  const RouteSnapshot({
+    required this.savedAt,
+    required this.waypointIds,
+    required this.ktas,
+    required this.gph,
+    required this.totalNm,
+    required this.totalFuel,
+    required this.wxByStation,
+  });
+
+  String get savedTimeLabel {
+    final hh = savedAt.hour.toString().padLeft(2, '0');
+    final mm = savedAt.minute.toString().padLeft(2, '0');
+    return '${hh}${mm}Z';
+  }
+}
+
+class DiffItem {
+  final String title;
+  final String detail;
+  final bool isWarning;
+
+  const DiffItem({
+    required this.title,
+    required this.detail,
+    this.isWarning = false,
+  });
 }
 
 const List<Waypoint> kWaypoints = [
@@ -303,6 +345,10 @@ int trueCourse(LatLng a, LatLng b) {
   return ((math.atan2(y, x) * 180 / math.pi) + 360).round() % 360;
 }
 
+// ============================================================================
+// UI
+// ============================================================================
+
 class MapScreen extends StatefulWidget {
   const MapScreen({super.key});
   @override
@@ -331,6 +377,7 @@ class _MapScreenState extends State<MapScreen> {
   final List<Waypoint> _route = [];
   Waypoint? _selected;
   int? _highlightedLegIndex;
+  RouteSnapshot? _snapshot;
 
   double? _ktas = 100;
   double? _gph = 5.0;
@@ -346,6 +393,13 @@ class _MapScreenState extends State<MapScreen> {
     _searchCtrl.dispose();
     super.dispose();
   }
+
+  // Hook ready for shared_preferences in Phase 3+
+  Map<String, dynamic> _serializeState() => {
+        'route': _route.map((w) => w.id).toList(),
+        'ktas': _ktas,
+        'gph': _gph,
+      };
 
   StationWeather _weatherFor(Waypoint w) {
     if (_demoMode) {
@@ -364,6 +418,83 @@ class _MapScreenState extends State<MapScreen> {
     return _liveWx[w.weatherId] ?? StationWeather(stationId: w.weatherId);
   }
 
+  void _saveSnapshot(double totalNm, double? totalFuel) {
+    final wxMap = <String, StationWeather>{};
+    for (final w in _route.where((w) => !w.isVor)) {
+      wxMap[w.weatherId] = _weatherFor(w);
+    }
+    setState(() {
+      _snapshot = RouteSnapshot(
+        savedAt: DateTime.now().toUtc(),
+        waypointIds: _route.map((w) => w.id).toList(),
+        ktas: _ktas,
+        gph: _gph,
+        totalNm: totalNm,
+        totalFuel: totalFuel,
+        wxByStation: wxMap,
+      );
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Snapshot saved at ${_snapshot!.savedTimeLabel}'),
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
+
+  List<DiffItem> _computeDiffs(double totalNm, double? totalFuel) {
+    final snap = _snapshot;
+    if (snap == null) return const [];
+    final diffs = <DiffItem>[];
+
+    // Check fuel estimate shift
+    if (snap.totalFuel != null && totalFuel != null) {
+      final delta = totalFuel - snap.totalFuel!;
+      if (delta.abs() >= 0.2) {
+        diffs.add(DiffItem(
+          title: 'Fuel estimate changed',
+          detail: '${snap.totalFuel!.toStringAsFixed(1)} gal → ${totalFuel.toStringAsFixed(1)} gal',
+          isWarning: delta > 0,
+        ));
+      }
+    }
+
+    // Check per-station weather shifts
+    for (final w in _route.where((w) => !w.isVor)) {
+      final oldWx = snap.wxByStation[w.weatherId];
+      if (oldWx == null) continue;
+      final newWx = _weatherFor(w);
+
+      if (newWx.freshness == WxFreshness.unavailable) {
+        diffs.add(DiffItem(
+          title: '${w.id} weather unavailable',
+          detail: 'Was ${oldWx.fltCat ?? 'N/A'} (${oldWx.obsLabel})',
+          isWarning: true,
+        ));
+      } else if (oldWx.fltCat != newWx.fltCat) {
+        diffs.add(DiffItem(
+          title: '${w.id} flight category changed',
+          detail: '${oldWx.fltCat ?? 'N/A'} → ${newWx.fltCat ?? 'N/A'} (${newWx.obsLabel})',
+          isWarning: true,
+        ));
+      } else if (oldWx.ceiling != newWx.ceiling) {
+        diffs.add(DiffItem(
+          title: '${w.id} ceiling changed',
+          detail: '${oldWx.ceiling ?? 'N/A'} → ${newWx.ceiling ?? 'N/A'}',
+          isWarning: false,
+        ));
+      } else if (oldWx.obsTime != null && newWx.obsTime == oldWx.obsTime) {
+        diffs.add(DiffItem(
+          title: 'No new report for ${w.id}',
+          detail: 'Still showing ${newWx.obsLabel}',
+          isWarning: false,
+        ));
+      }
+    }
+
+    return diffs;
+  }
+
   Future<void> _fetchLiveMetars() async {
     if (_loadingWx) return;
     final ids = kWaypoints
@@ -380,7 +511,7 @@ class _MapScreenState extends State<MapScreen> {
     });
     try {
       final res = await http
-          .get(url, headers: {'User-Agent': 'FreeAirway/0.3-alpha'})
+          .get(url, headers: {'User-Agent': 'FreeAirway/0.4-alpha'})
           .timeout(const Duration(seconds: 10));
       if (res.statusCode == 200) {
         final List data = jsonDecode(res.body);
@@ -699,6 +830,7 @@ class _MapScreenState extends State<MapScreen> {
     final validPerf = _validPerf;
     final totalHours = validPerf ? totalNm / _ktas! : null;
     final totalFuel = totalHours != null ? totalHours * _gph! : null;
+    final diffs = _computeDiffs(totalNm, totalFuel);
 
     final showAllLabels = _zoom >= 8.0;
     final nonRouteWaypoints = kWaypoints.where((w) => !_route.any((r) => r.id == w.id)).toList();
@@ -819,6 +951,7 @@ class _MapScreenState extends State<MapScreen> {
           SafeArea(
             child: Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (_showWarning)
                   Container(
@@ -870,16 +1003,18 @@ class _MapScreenState extends State<MapScreen> {
                     onSubmitted: _handleSearch,
                   ),
                 ),
+                // Fixed: right: 68 so banner never overlaps the floating button column
                 if (_tapToAdd)
                   Container(
-                    margin: const EdgeInsets.only(top: 4),
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                    margin: const EdgeInsets.fromLTRB(10, 4, 68, 0),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                     decoration: BoxDecoration(
                       color: const Color(0xFFFF2EE6),
                       borderRadius: BorderRadius.circular(20),
                     ),
                     child: const Text(
-                      'TAP AN AIRPORT OR VOR TO ADD IT TO THE ROUTE',
+                      'TAP AN AIRPORT OR VOR TO ADD TO ROUTE',
+                      textAlign: TextAlign.center,
                       style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Colors.white),
                     ),
                   ),
@@ -946,7 +1081,7 @@ class _MapScreenState extends State<MapScreen> {
                     style: const TextStyle(fontSize: 9.5, color: Colors.white70),
                   ),
                 ),
-                _buildUnifiedBottomSheet(totalNm, totalHours, totalFuel),
+                _buildUnifiedBottomSheet(totalNm, totalHours, totalFuel, diffs),
               ],
             ),
           ),
@@ -973,10 +1108,15 @@ class _MapScreenState extends State<MapScreen> {
     );
   }
 
-  Widget _buildUnifiedBottomSheet(double totalNm, double? totalHours, double? totalFuel) {
+  Widget _buildUnifiedBottomSheet(
+    double totalNm,
+    double? totalHours,
+    double? totalFuel,
+    List<DiffItem> diffs,
+  ) {
     return Container(
       constraints: BoxConstraints(
-        maxHeight: MediaQuery.of(context).size.height * (_sheetExpanded ? 0.48 : 0.16),
+        maxHeight: MediaQuery.of(context).size.height * (_sheetExpanded ? 0.50 : 0.16),
       ),
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
       decoration: BoxDecoration(
@@ -999,9 +1139,23 @@ class _MapScreenState extends State<MapScreen> {
                   const SizedBox(width: 14),
                   _stat('FUEL', totalFuel != null ? '${totalFuel.toStringAsFixed(1)} gal' : '—'),
                   const Spacer(),
+                  if (diffs.isNotEmpty)
+                    Container(
+                      margin: const EdgeInsets.only(right: 6),
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: Colors.amberAccent.withOpacity(0.2),
+                        border: Border.all(color: Colors.amberAccent),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        '${diffs.length} CHG',
+                        style: const TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Colors.amberAccent),
+                      ),
+                    ),
                   if (_demoMode)
                     Container(
-                      margin: const EdgeInsets.only(right: 8),
+                      margin: const EdgeInsets.only(right: 6),
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                       decoration: BoxDecoration(
                         color: Colors.cyanAccent.withOpacity(0.2),
@@ -1031,7 +1185,7 @@ class _MapScreenState extends State<MapScreen> {
             Flexible(
               child: SingleChildScrollView(
                 child: _activeTab == _SheetTab.route
-                    ? _buildRouteTab()
+                    ? _buildRouteTab(totalNm, totalFuel, diffs)
                     : _activeTab == _SheetTab.navlog
                         ? _buildNavLogTab()
                         : _buildAirportTab(),
@@ -1070,7 +1224,7 @@ class _MapScreenState extends State<MapScreen> {
     );
   }
 
-  Widget _buildRouteTab() {
+  Widget _buildRouteTab(double totalNm, double? totalFuel, List<DiffItem> diffs) {
     if (_route.isEmpty) {
       return Column(
         children: [
@@ -1092,7 +1246,37 @@ class _MapScreenState extends State<MapScreen> {
     }
 
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (diffs.isNotEmpty) ...[
+          Container(
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: const Color(0x33F59E0B),
+              border: Border.all(color: const Color(0xFFF59E0B)),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'WHAT CHANGED SINCE ${_snapshot!.savedTimeLabel}',
+                  style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFFFCD34D)),
+                ),
+                const SizedBox(height: 4),
+                for (final d in diffs)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 1.5),
+                    child: Text(
+                      '• ${d.title}: ${d.detail}',
+                      style: const TextStyle(fontSize: 11, color: Colors.white),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
         for (int i = 0; i < _route.length; i++)
           ListTile(
             dense: true,
@@ -1132,17 +1316,28 @@ class _MapScreenState extends State<MapScreen> {
               _activeTab = _SheetTab.airport;
             }),
           ),
-        const SizedBox(height: 4),
-        Align(
-          alignment: Alignment.centerRight,
-          child: TextButton.icon(
-            onPressed: () => setState(() {
-              _route.clear();
-              _highlightedLegIndex = null;
-            }),
-            icon: const Icon(Icons.delete_outline, size: 16),
-            label: const Text('Clear Route'),
-          ),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () => _saveSnapshot(totalNm, totalFuel),
+                icon: const Icon(Icons.bookmark_border, size: 16),
+                label: Text(_snapshot == null ? 'SAVE SNAPSHOT' : 'UPDATE SNAPSHOT (${_snapshot!.savedTimeLabel})',
+                    style: const TextStyle(fontSize: 11)),
+              ),
+            ),
+            const SizedBox(width: 8),
+            TextButton.icon(
+              onPressed: () => setState(() {
+                _route.clear();
+                _highlightedLegIndex = null;
+                _snapshot = null;
+              }),
+              icon: const Icon(Icons.delete_outline, size: 16),
+              label: const Text('Clear'),
+            ),
+          ],
         ),
       ],
     );
@@ -1213,11 +1408,7 @@ class _MapScreenState extends State<MapScreen> {
               final f = h != null ? h * _gph! : null;
               final selected = _highlightedLegIndex == i;
               return InkWell(
-                onTap: () {
-                  setState(() {
-                    _highlightedLegIndex = selected ? null : i;
-                  });
-                },
+                onTap: () => setState(() => _highlightedLegIndex = selected ? null : i),
                 borderRadius: BorderRadius.circular(8),
                 child: Container(
                   margin: const EdgeInsets.symmetric(vertical: 2),
