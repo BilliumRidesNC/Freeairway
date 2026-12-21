@@ -30,9 +30,10 @@ jobs:
         run: flutter pub get
 
       - name: Restore consistent debug keystore
-        run: |
-          mkdir -p ~/.android
-          echo "${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}" | base64 -d > ~/.android/debug.keystore
+     run: |
+       mkdir -p ~/.android
+       printf '%s' "${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}" | tr -d '[:space:]' | base64 -d > ~/.android/debug.keystore
+       keytool -list -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey
 
       - name: Build Debug APK
         run: flutter build apk --debug
