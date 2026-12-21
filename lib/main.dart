@@ -222,7 +222,34 @@ class _MapScreenState extends State<MapScreen> {
     return '$inHg inHg';
   }
 
-  String _visFor(Waypoint w) {
+  String _ceilingFor(Waypoint w) {
+    final clouds = _liveWx[w.id]?['clouds'];
+    if (clouds is! List || clouds.isEmpty) {
+      return _liveWx.containsKey(w.id) ? 'CLR' : (w.ceiling ?? '—');
+    }
+    for (final c in clouds) {
+      final cover = c['cover'] as String?;
+      final base = c['base'];
+      if (cover == 'BKN' || cover == 'OVC' || cover == 'VV') {
+        return base != null ? '$cover $base ft' : cover!;
+      }
+    }
+    final first = clouds.first;
+    final cover = first['cover'] ?? 'CLR';
+    final base = first['base'];
+    return base != null ? 'None ($cover $base)' : cover.toString();
+  }
+
+  Color _liveCatColor(Waypoint w) {
+    if (w.isVor) return Colors.cyanAccent;
+    switch (_flightCatFor(w)) {
+      case 'VFR': return Colors.greenAccent;
+      case 'MVFR': return Colors.lightBlueAccent;
+      case 'IFR': return Colors.redAccent;
+      case 'LIFR': return Colors.purpleAccent;
+      default: return Colors.grey;
+    }
+  }
     final vis = _liveWx[w.id]?['visib'];
     return vis != null ? '$vis SM' : (w.visibility ?? '—');
   }
@@ -294,7 +321,7 @@ class _MapScreenState extends State<MapScreen> {
               MarkerLayer(
                 markers: kWaypoints.map((w) {
                   final inRoute = _route.any((r) => r.id == w.id);
-                  final c = catColor(w);
+                  final c = _liveCatColor(w);
                   return Marker(
                     point: w.pos,
                     width: 72,
@@ -408,7 +435,22 @@ class _MapScreenState extends State<MapScreen> {
                             icon: const Icon(Icons.my_location, size: 20),
                             onPressed: () => _mapCtrl.move(const LatLng(35.7079, -79.8136), 8.2),
                             style: IconButton.styleFrom(backgroundColor: const Color(0xFF1A2633)),
-                          ),
+                          )
+                          const SizedBox(width: 6),
+IconButton(
+  tooltip: 'Refresh Live METARs',
+  icon: _loadingWx
+      ? const SizedBox(
+          width: 16,
+          height: 16,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        )
+      : const Icon(Icons.refresh, size: 20),
+  onPressed: _fetchLiveMetars,
+  style: IconButton.styleFrom(
+    backgroundColor: const Color(0xFF1A2633),
+  ),
+),,
                         ],
                       ),
                       const SizedBox(height: 8),
@@ -493,7 +535,7 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   Widget _buildSelectedCard(Waypoint w) {
-    final c = catColor(w);
+    final c = _liveCatColor(w);
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -533,7 +575,7 @@ class _MapScreenState extends State<MapScreen> {
               spacing: 16, runSpacing: 6,
               children: [
                 _stat('WIND', _windFor(w)), _stat('ALTIMETER', _altimFor(w)),
-                _stat('VIS', _visFor(w)), _stat('CEILING', w.ceiling!),
+                _stat('VIS', _visFor(w)), _stat('CEILING', _ceilingFor(w)),
                 _stat('RWY', w.runway!), _stat('FREQ', w.freq!),
               ],
             ),
