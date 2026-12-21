@@ -292,11 +292,65 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   void _addByIdent(String raw) {
-    final id = raw.trim().toUpperCase();
-    final match = kWaypoints.where((w) => w.id == id);
-    if (match.isNotEmpty) {
-      setState(() => _route.add(match.first));
+    final q = raw.trim().toLowerCase();
+    if (q.isEmpty) return;
+
+    // 1. Exact ICAO/VOR ID match first
+    final exact = kWaypoints.where((w) => w.id.toLowerCase() == q).toList();
+    if (exact.isNotEmpty) {
+      setState(() => _route.add(exact.first));
       _identCtrl.clear();
+      return;
+    }
+
+    // 2. Partial match on ID, city, or airport name
+    final matches = kWaypoints
+        .where((w) =>
+            w.id.toLowerCase().contains(q) ||
+            w.city.toLowerCase().contains(q) ||
+            w.name.toLowerCase().contains(q))
+        .toList();
+
+    if (matches.length == 1) {
+      setState(() => _route.add(matches.first));
+      _identCtrl.clear();
+    } else if (matches.length > 1) {
+      showModalBottomSheet(
+        context: context,
+        backgroundColor: const Color(0xFF101820),
+        builder: (_) => Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'MATCHES FOR "${raw.trim().toUpperCase()}"',
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white54),
+              ),
+              const SizedBox(height: 8),
+              for (final w in matches)
+                ListTile(
+                  leading: _catPill(w),
+                  title: Text('${w.id} — ${w.name}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                  subtitle: Text(w.city),
+                  onTap: () {
+                    setState(() => _route.add(w));
+                    _identCtrl.clear();
+                    Navigator.pop(context);
+                  },
+                ),
+            ],
+          ),
+        ),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('No waypoint found for "$raw"'),
+          duration: const Duration(seconds: 2),
+        ),
+      );
     }
   }
 
@@ -514,12 +568,12 @@ class _MapScreenState extends State<MapScreen> {
                                   ],
                                   const SizedBox(width: 6),
                                   SizedBox(
-                                    width: 72,
+                                    width: 84,
                                     child: TextField(
                                       controller: _identCtrl,
                                       textCapitalization: TextCapitalization.characters,
                                       decoration: const InputDecoration(
-                                        hintText: '+ IDENT',
+                                        hintText: '+ ID/CITY',
                                         hintStyle: TextStyle(fontSize: 11, color: Colors.white54),
                                         isDense: true,
                                         border: OutlineInputBorder(),
