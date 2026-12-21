@@ -418,7 +418,7 @@ class _MapScreenState extends State<MapScreen> {
                           ElevatedButton.icon(
                             onPressed: () => setState(() => _tapToAdd = !_tapToAdd),
                             icon: const Icon(Icons.touch_app, size: 14),
-                            label: const Text('TAP TO ADD', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                            label: const Text('ADD', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                             style: ElevatedButton.styleFrom(
                               backgroundColor: _tapToAdd ? const Color(0xFFFF2EE6) : const Color(0xFF1A2633),
                               foregroundColor: Colors.white,
@@ -427,17 +427,23 @@ class _MapScreenState extends State<MapScreen> {
                           ),
                           const SizedBox(width: 6),
                           IconButton(
+                            padding: EdgeInserts.zero,
+                            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
                             icon: const Icon(Icons.layers, size: 20),
                             onPressed: _showLayerSheet,
                             style: IconButton.styleFrom(backgroundColor: const Color(0xFF1A2633)),
                           ),
                           IconButton(
+                            padding: EdgeInserts.zero,
+                            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
                             icon: const Icon(Icons.my_location, size: 20),
                             onPressed: () => _mapCtrl.move(const LatLng(35.7079, -79.8136), 8.2),
                             style: IconButton.styleFrom(backgroundColor: const Color(0xFF1A2633)),
                           ),
                           const SizedBox(width: 6),
 IconButton(
+  padding: EdgeInserts.zero,
+  constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
   tooltip: 'Refresh Live METARs',
   icon: _loadingWx
       ? const SizedBox(
