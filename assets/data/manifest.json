@@ -1,0 +1,30 @@
+{
+  "cycle": "2026-10-29",
+  "generatedAt": "2026-12-21T19:33:30.954709+00:00",
+  "packs": [
+    {
+      "state": "NC",
+      "file": "packs/NC.json",
+      "count": 523,
+      "airports": 510,
+      "navaids": 13,
+      "sizeKb": 86.2
+    },
+    {
+      "state": "SC",
+      "file": "packs/SC.json",
+      "count": 219,
+      "airports": 208,
+      "navaids": 11,
+      "sizeKb": 36.2
+    },
+    {
+      "state": "VA",
+      "file": "packs/VA.json",
+      "count": 409,
+      "airports": 394,
+      "navaids": 15,
+      "sizeKb": 67.8
+    }
+  ]
+}
