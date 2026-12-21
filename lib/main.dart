@@ -120,12 +120,62 @@ const List<Waypoint> kWaypoints = [
     ceiling: 'Clear', runway: '6,502 ft', freq: '123.000', elev: '461 ft',
   ),
   Waypoint(
+    id: 'KSCR', name: 'Siler City Municipal', city: 'Siler City, NC', isVor: false,
+    pos: LatLng(35.7042, -79.5042), flightCat: 'VFR',
+    metar: 'MOCK METAR KSCR 201755Z AUTO 23005KT 10SM CLR 12/03 A3012',
+    wind: '230° at 5 kt', altimeter: '30.12 inHg', visibility: '10 SM',
+    ceiling: 'Clear', runway: '5,000 ft', freq: '122.700', elev: '615 ft',
+  ),
+  Waypoint(
+    id: 'KSVH', name: 'Statesville Regional', city: 'Statesville, NC', isVor: false,
+    pos: LatLng(35.7653, -80.9539), flightCat: 'VFR',
+    metar: 'MOCK METAR KSVH 201755Z AUTO 22008KT 10SM CLR 12/04 A3011',
+    wind: '220° at 8 kt', altimeter: '30.11 inHg', visibility: '10 SM',
+    ceiling: 'Clear', runway: '7,006 ft', freq: '122.800', elev: '965 ft',
+  ),
+  Waypoint(
+    id: 'KFAY', name: 'Fayetteville Regional', city: 'Fayetteville, NC', isVor: false,
+    pos: LatLng(34.9912, -78.8803), flightCat: 'VFR',
+    metar: 'MOCK METAR KFAY 201753Z 21008KT 10SM FEW050 14/05 A3014',
+    wind: '210° at 8 kt', altimeter: '30.14 inHg', visibility: '10 SM',
+    ceiling: 'None (FEW 5,000)', runway: '7,709 ft', freq: '118.300', elev: '189 ft',
+  ),
+  Waypoint(
+    id: 'KAVL', name: 'Asheville Regional', city: 'Asheville, NC', isVor: false,
+    pos: LatLng(35.4362, -82.5418), flightCat: 'VFR',
+    metar: 'MOCK METAR KAVL 201754Z 19010KT 10SM SCT060 11/02 A3010',
+    wind: '190° at 10 kt', altimeter: '30.10 inHg', visibility: '10 SM',
+    ceiling: 'None (SCT 6,000)', runway: '8,001 ft', freq: '121.100', elev: '2,165 ft',
+  ),
+  Waypoint(
+    id: 'KILM', name: 'Wilmington Intl', city: 'Wilmington, NC', isVor: false,
+    pos: LatLng(34.2706, -77.9026), flightCat: 'VFR',
+    metar: 'MOCK METAR KILM 201753Z 20011KT 10SM FEW045 16/09 A3016',
+    wind: '200° at 11 kt', altimeter: '30.16 inHg', visibility: '10 SM',
+    ceiling: 'None (FEW 4,500)', runway: '8,016 ft', freq: '119.900', elev: '32 ft',
+  ),
+  Waypoint(
+    id: 'KFFA', name: 'First Flight', city: 'Kill Devil Hills, NC', isVor: false,
+    pos: LatLng(36.0176, -75.6716), flightCat: 'VFR',
+    metar: 'MOCK METAR KFFA 201755Z AUTO 21014KT 10SM CLR 15/10 A3015',
+    wind: '210° at 14 kt', altimeter: '30.15 inHg', visibility: '10 SM',
+    ceiling: 'Clear', runway: '3,000 ft', freq: '122.800', elev: '13 ft',
+  ),
+  Waypoint(
     id: 'LIB', name: 'Liberty VORTAC', city: 'Liberty, NC', isVor: true,
     pos: LatLng(35.8117, -79.6126), freq: '113.00',
   ),
   Waypoint(
     id: 'GSO', name: 'Greensboro VORTAC', city: 'Greensboro, NC', isVor: true,
     pos: LatLng(36.0457, -79.9764), freq: '116.20',
+  ),
+  Waypoint(
+    id: 'RDU', name: 'Raleigh VORTAC', city: 'Raleigh, NC', isVor: true,
+    pos: LatLng(35.8725, -78.7833), freq: '117.20',
+  ),
+  Waypoint(
+    id: 'FAY', name: 'Fayetteville VOR/DME', city: 'Fayetteville, NC', isVor: true,
+    pos: LatLng(34.9855, -78.8751), freq: '108.80',
   ),
 ];
 
@@ -165,7 +215,7 @@ class _MapScreenState extends State<MapScreen> {
   bool _tapToAdd = false;
   bool _navLogExpanded = false;
   String _basemap = 'dark'; // dark, street, sat
-  final List<Waypoint> _route = [kWaypoints[0], kWaypoints[8], kWaypoints[4]]; // KHBI -> LIB -> KCLT
+  final List<Waypoint> _route = [kWaypoints[0], kWaypoints[14], kWaypoints[4]]; // KHBI -> LIB -> KCLT
   Waypoint? _selected;
   double _ktas = 100;
   double _gph = 5.0;
@@ -217,6 +267,31 @@ class _MapScreenState extends State<MapScreen> {
     final hh = _lastWxFetch!.hour.toString().padLeft(2, '0');
     final mm = _lastWxFetch!.minute.toString().padLeft(2, '0');
     return 'WX ${hh}${mm}Z';
+  }
+
+  // Returns (magneticHeading, groundSpeed) using live wind if available,
+  // with ~9°W magnetic variation for central NC (MH = TC + WCA + 9°).
+  ({int mh, double gs, bool usedWind}) _windCorrectedLeg(Waypoint from, int tc) {
+    final wx = _liveWx[from.id];
+    final wdirRaw = wx?['wdir'];
+    final wspdRaw = wx?['wspd'];
+    const magVarWest = 9.0; // West is best (+9°)
+
+    if (wdirRaw is num && wspdRaw is num && _ktas > 0 && wspdRaw > 0) {
+      final wdir = wdirRaw.toDouble();
+      final wspd = wspdRaw.toDouble();
+      final windAngleRad = (wdir - tc) * math.pi / 180;
+      final sinWca = (wspd * math.sin(windAngleRad)) / _ktas;
+      final clamped = sinWca.clamp(-0.99, 0.99);
+      final wcaRad = math.asin(clamped);
+      final wcaDeg = wcaRad * 180 / math.pi;
+      final gs = _ktas * math.cos(wcaRad) - wspd * math.cos(windAngleRad);
+      final mh = ((tc + wcaDeg + magVarWest).round() + 360) % 360;
+      return (mh: mh, gs: gs > 10 ? gs : 10, usedWind: true);
+    }
+
+    final mh = ((tc + magVarWest).round() + 360) % 360;
+    return (mh: mh, gs: _ktas, usedWind: false);
   }
 
   String? _flightCatFor(Waypoint w) =>
@@ -318,29 +393,31 @@ class _MapScreenState extends State<MapScreen> {
       showModalBottomSheet(
         context: context,
         backgroundColor: const Color(0xFF101820),
-        builder: (_) => Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'MATCHES FOR "${raw.trim().toUpperCase()}"',
-                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white54),
-              ),
-              const SizedBox(height: 8),
-              for (final w in matches)
-                ListTile(
-                  leading: _catPill(w),
-                  title: Text('${w.id} — ${w.name}', style: const TextStyle(fontWeight: FontWeight.bold)),
-                  subtitle: Text(w.city),
-                  onTap: () {
-                    setState(() => _route.add(w));
-                    _identCtrl.clear();
-                    Navigator.pop(context);
-                  },
+        builder: (_) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'MATCHES FOR "${raw.trim().toUpperCase()}"',
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white54),
                 ),
-            ],
+                const SizedBox(height: 8),
+                for (final w in matches)
+                  ListTile(
+                    leading: _catPill(w),
+                    title: Text('${w.id} — ${w.name}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                    subtitle: Text(w.city),
+                    onTap: () {
+                      setState(() => _route.add(w));
+                      _identCtrl.clear();
+                      Navigator.pop(context);
+                    },
+                  ),
+              ],
+            ),
           ),
         ),
       );
@@ -364,10 +441,16 @@ class _MapScreenState extends State<MapScreen> {
   @override
   Widget build(BuildContext context) {
     double totalNm = 0;
+    double totalHours = 0;
     for (int i = 0; i < _route.length - 1; i++) {
-      totalNm += distNm(_route[i].pos, _route[i + 1].pos);
+      final a = _route[i];
+      final b = _route[i + 1];
+      final d = distNm(a.pos, b.pos);
+      final tc = trueCourse(a.pos, b.pos);
+      final nav = _windCorrectedLeg(a, tc);
+      totalNm += d;
+      totalHours += nav.gs > 0 ? d / nav.gs : 0.0;
     }
-    final totalHours = _ktas > 0 ? totalNm / _ktas : 0.0;
     final totalFuel = totalHours * _gph;
 
     return Scaffold(
@@ -807,7 +890,9 @@ class _MapScreenState extends State<MapScreen> {
                 final b = _route[i + 1];
                 final d = distNm(a.pos, b.pos);
                 final tc = trueCourse(a.pos, b.pos);
-                final h = _ktas > 0 ? d / _ktas : 0.0;
+                final nav = _windCorrectedLeg(a, tc);
+                final h = nav.gs > 0 ? d / nav.gs : 0.0;
+                final hdgLabel = '${nav.mh.toString().padLeft(3, '0')}°M';
                 return Padding(
                   padding: const EdgeInsets.symmetric(vertical: 4),
                   child: Row(
@@ -828,7 +913,7 @@ class _MapScreenState extends State<MapScreen> {
                           fit: BoxFit.scaleDown,
                           alignment: Alignment.centerRight,
                           child: Text(
-                            '${tc.toString().padLeft(3, '0')}° ${d.toStringAsFixed(1)}NM ${_formatEte(h)} ${(h * _gph).toStringAsFixed(1)}g',
+                            '$hdgLabel ${d.toStringAsFixed(1)}NM ${_formatEte(h)} ${(h * _gph).toStringAsFixed(1)}g',
                             style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
                           ),
                         ),
@@ -848,24 +933,26 @@ class _MapScreenState extends State<MapScreen> {
     showModalBottomSheet(
       context: context,
       backgroundColor: const Color(0xFF101820),
-      builder: (_) => Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('BASEMAP', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white54)),
-            const SizedBox(height: 8),
-            for (final entry in [('dark', 'Dark Vector'), ('street', 'Street'), ('sat', 'Satellite')])
-              ListTile(
-                title: Text(entry.$2),
-                trailing: _basemap == entry.$1 ? const Icon(Icons.check, color: Color(0xFF00E5FF)) : null,
-                onTap: () {
-                  setState(() => _basemap = entry.$1);
-                  Navigator.pop(context);
-                },
-              ),
-          ],
+      builder: (_) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('BASEMAP', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white54)),
+              const SizedBox(height: 8),
+              for (final entry in [('dark', 'Dark Vector'), ('street', 'Street'), ('sat', 'Satellite')])
+                ListTile(
+                  title: Text(entry.$2),
+                  trailing: _basemap == entry.$1 ? const Icon(Icons.check, color: Color(0xFF00E5FF)) : null,
+                  onTap: () {
+                    setState(() => _basemap = entry.$1);
+                    Navigator.pop(context);
+                  },
+                ),
+            ],
+          ),
         ),
       ),
     );
