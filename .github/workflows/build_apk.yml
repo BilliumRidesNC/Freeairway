@@ -1,4 +1,5 @@
 name: Build FreeAirway APK
+
 on:
   push:
     branches: [ main ]
@@ -8,19 +9,34 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
+
       - name: Initialize missing platform folders (first run)
-        run: |
-          if [ ! -d "android" ]; then
-            flutter create --org com.billium.freeairway --project-name freeairway .
-          fi
+        run: flutter create . --org com.billium
+
       - name: Get dependencies
         run: flutter pub get
+
+      - name: Restore consistent debug keystore
+        run: |
+          mkdir -p ~/.android
+          echo "${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}" | base64 -d > ~/.android/debug.keystore
+
       - name: Build Debug APK
         run: flutter build apk --debug
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
