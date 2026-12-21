@@ -189,7 +189,6 @@ const List<Waypoint> kWaypoints = [
     id: 'KMRN', name: 'Foothills Regional', city: 'Morganton, NC', isVor: false,
     pos: LatLng(35.8199, -81.6119), runway: '5,000 ft', freq: '122.800', elev: '1,270 ft',
   ),
-  // Fixed: Western Carolina Regional (Andrews, NC) is KRHP (not KAND)
   Waypoint(
     id: 'KRHP', wxStationId: 'KRHP', name: 'Western Carolina Regional', city: 'Andrews, NC', isVor: false,
     pos: LatLng(35.1951, -83.8644), runway: '5,500 ft', freq: '122.800', elev: '1,698 ft',
@@ -319,6 +318,7 @@ class _MapScreenState extends State<MapScreen> {
   Map<String, StationWeather> _liveWx = {};
   bool _loadingWx = false;
   bool _demoMode = false;
+  bool _routeOnly = false;
   String? _lastWxError;
 
   double _zoom = 7.4;
@@ -330,6 +330,7 @@ class _MapScreenState extends State<MapScreen> {
 
   final List<Waypoint> _route = [];
   Waypoint? _selected;
+  int? _highlightedLegIndex;
 
   double? _ktas = 100;
   double? _gph = 5.0;
@@ -360,12 +361,11 @@ class _MapScreenState extends State<MapScreen> {
         isDemo: true,
       );
     }
-    return _liveWx[w.weatherId] ??
-        StationWeather(stationId: w.weatherId);
+    return _liveWx[w.weatherId] ?? StationWeather(stationId: w.weatherId);
   }
 
   Future<void> _fetchLiveMetars() async {
-    if (_loadingWx) return; // Prevent overlapping refreshes
+    if (_loadingWx) return;
     final ids = kWaypoints
         .where((w) => !w.isVor)
         .map((w) => w.weatherId)
@@ -380,7 +380,7 @@ class _MapScreenState extends State<MapScreen> {
     });
     try {
       final res = await http
-          .get(url, headers: {'User-Agent': 'FreeAirway/0.2-alpha'})
+          .get(url, headers: {'User-Agent': 'FreeAirway/0.3-alpha'})
           .timeout(const Duration(seconds: 10));
       if (res.statusCode == 200) {
         final List data = jsonDecode(res.body);
@@ -450,9 +450,7 @@ class _MapScreenState extends State<MapScreen> {
           setState(() => _liveWx = updated);
         }
       } else {
-        if (mounted) {
-          setState(() => _lastWxError = 'HTTP ${res.statusCode}');
-        }
+        if (mounted) setState(() => _lastWxError = 'HTTP ${res.statusCode}');
       }
     } on TimeoutException {
       if (mounted) setState(() => _lastWxError = 'Request timed out');
@@ -525,7 +523,7 @@ class _MapScreenState extends State<MapScreen> {
     _mapCtrl.fitCamera(
       CameraFit.bounds(
         bounds: bounds,
-        padding: const EdgeInsets.fromLTRB(48, 120, 48, 180),
+        padding: const EdgeInsets.fromLTRB(48, 120, 64, 210),
       ),
     );
   }
@@ -538,14 +536,28 @@ class _MapScreenState extends State<MapScreen> {
       _route
         ..clear()
         ..addAll([khbi, kilm, kffa]);
+      _highlightedLegIndex = null;
       _activeTab = _SheetTab.route;
     });
     _fitRoute();
   }
 
+  void _moveWaypoint(int index, int delta) {
+    final target = index + delta;
+    if (target < 0 || target >= _route.length) return;
+    setState(() {
+      final item = _route.removeAt(index);
+      _route.insert(target, item);
+      _highlightedLegIndex = null;
+    });
+  }
+
   void _removeAtWithUndo(int index) {
     final removed = _route[index];
-    setState(() => _route.removeAt(index));
+    setState(() {
+      _route.removeAt(index);
+      _highlightedLegIndex = null;
+    });
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -649,6 +661,35 @@ class _MapScreenState extends State<MapScreen> {
     return '$h:${m.toString().padLeft(2, '0')}';
   }
 
+  Widget _floatingControl({
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onPressed,
+    Color? color,
+    bool loading = false,
+  }) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 6),
+      decoration: BoxDecoration(
+        color: const Color(0xEE0E161E),
+        border: Border.all(color: Colors.white12),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: IconButton(
+        tooltip: tooltip,
+        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+        icon: loading
+            ? const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : Icon(icon, color: color ?? Colors.white),
+        onPressed: onPressed,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     double totalNm = 0;
@@ -657,10 +698,14 @@ class _MapScreenState extends State<MapScreen> {
     }
     final validPerf = _validPerf;
     final totalHours = validPerf ? totalNm / _ktas! : null;
-    final totalFuel = (totalHours != null) ? totalHours * _gph! : null;
+    final totalFuel = totalHours != null ? totalHours * _gph! : null;
 
-    // Zoom-aware decluttering: below zoom 8.0, show labels only for route waypoints
     final showAllLabels = _zoom >= 8.0;
+    final nonRouteWaypoints = kWaypoints.where((w) => !_route.any((r) => r.id == w.id)).toList();
+    final routeWaypoints = kWaypoints.where((w) => _route.any((r) => r.id == w.id)).toList();
+    final orderedWaypoints = _routeOnly
+        ? routeWaypoints
+        : [...nonRouteWaypoints, ...routeWaypoints];
 
     return Scaffold(
       body: Stack(
@@ -689,10 +734,21 @@ class _MapScreenState extends State<MapScreen> {
                       strokeWidth: 4.0,
                       color: const Color(0xFFFF2EE6),
                     ),
+                    if (_highlightedLegIndex != null &&
+                        _highlightedLegIndex! >= 0 &&
+                        _highlightedLegIndex! < _route.length - 1)
+                      Polyline(
+                        points: [
+                          _route[_highlightedLegIndex!].pos,
+                          _route[_highlightedLegIndex! + 1].pos,
+                        ],
+                        strokeWidth: 6.0,
+                        color: const Color(0xFF00E5FF),
+                      ),
                   ],
                 ),
               MarkerLayer(
-                markers: kWaypoints.map((w) {
+                markers: orderedWaypoints.map((w) {
                   final inRoute = _route.any((r) => r.id == w.id);
                   final wx = _weatherFor(w);
                   final c = _catColor(w, wx);
@@ -700,7 +756,7 @@ class _MapScreenState extends State<MapScreen> {
                   return Marker(
                     point: w.pos,
                     width: 68,
-                    height: 48,
+                    height: 52,
                     child: GestureDetector(
                       onTap: () {
                         if (_tapToAdd) {
@@ -721,9 +777,11 @@ class _MapScreenState extends State<MapScreen> {
                         button: true,
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
+                          mainAxisAlignment: MainAxisAlignment.end,
                           children: [
                             if (displayLabel)
                               Container(
+                                margin: const EdgeInsets.only(bottom: 3),
                                 padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
                                 decoration: BoxDecoration(
                                   color: inRoute ? const Color(0xFFFF2EE6) : const Color(0xCC0A0F14),
@@ -738,12 +796,11 @@ class _MapScreenState extends State<MapScreen> {
                                   ),
                                 ),
                               ),
-                            const SizedBox(height: 2),
                             Container(
-                              width: w.isVor ? 15 : 13,
-                              height: w.isVor ? 15 : 13,
+                              width: w.isVor ? 14 : 12,
+                              height: w.isVor ? 14 : 12,
                               decoration: BoxDecoration(
-                                color: c.withOpacity(0.28),
+                                color: c.withOpacity(0.32),
                                 border: Border.all(color: c, width: 2.5),
                                 shape: w.isVor ? BoxShape.rectangle : BoxShape.circle,
                               ),
@@ -758,7 +815,7 @@ class _MapScreenState extends State<MapScreen> {
             ],
           ),
 
-          // Slim Map-First Top Bar (48 dp touch targets)
+          // Full-Width Top Search Bar
           SafeArea(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -800,62 +857,17 @@ class _MapScreenState extends State<MapScreen> {
                     border: Border.all(color: Colors.white12),
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _searchCtrl,
-                          textCapitalization: TextCapitalization.characters,
-                          decoration: const InputDecoration(
-                            hintText: 'Search airport or navaid',
-                            hintStyle: TextStyle(fontSize: 13, color: Colors.white54),
-                            prefixIcon: Icon(Icons.search, size: 20, color: Color(0xFF00E5FF)),
-                            border: InputBorder.none,
-                            isDense: true,
-                          ),
-                          onSubmitted: _handleSearch,
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: 'Tap map to add waypoint',
-                        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                        icon: Icon(
-                          Icons.touch_app,
-                          color: _tapToAdd ? const Color(0xFFFF2EE6) : Colors.white,
-                        ),
-                        onPressed: () => setState(() => _tapToAdd = !_tapToAdd),
-                      ),
-                      IconButton(
-                        tooltip: 'Fit route',
-                        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                        icon: const Icon(Icons.fit_screen),
-                        onPressed: _fitRoute,
-                      ),
-                      IconButton(
-                        tooltip: 'Layers & Weather Mode',
-                        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                        icon: const Icon(Icons.layers),
-                        onPressed: _showLayerSheet,
-                      ),
-                      IconButton(
-                        tooltip: 'Refresh Live Weather',
-                        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                        icon: _loadingWx
-                            ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : const Icon(Icons.refresh),
-                        onPressed: _fetchLiveMetars,
-                      ),
-                      IconButton(
-                        tooltip: 'Center on North Carolina',
-                        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                        icon: const Icon(Icons.my_location),
-                        onPressed: () => _mapCtrl.move(const LatLng(35.65, -79.4), 7.4),
-                      ),
-                    ],
+                  child: TextField(
+                    controller: _searchCtrl,
+                    textCapitalization: TextCapitalization.characters,
+                    decoration: const InputDecoration(
+                      hintText: 'Search airport or navaid',
+                      hintStyle: TextStyle(fontSize: 14, color: Colors.white54),
+                      prefixIcon: Icon(Icons.search, size: 22, color: Color(0xFF00E5FF)),
+                      border: InputBorder.none,
+                      isDense: true,
+                    ),
+                    onSubmitted: _handleSearch,
                   ),
                 ),
                 if (_tapToAdd)
@@ -871,6 +883,44 @@ class _MapScreenState extends State<MapScreen> {
                       style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Colors.white),
                     ),
                   ),
+              ],
+            ),
+          ),
+
+          // Floating Right-Edge Map Controls (48 dp targets)
+          Positioned(
+            right: 10,
+            top: MediaQuery.of(context).padding.top + (_showWarning ? 108 : 66),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _floatingControl(
+                  icon: Icons.touch_app,
+                  tooltip: 'Tap map to add waypoint',
+                  color: _tapToAdd ? const Color(0xFFFF2EE6) : Colors.white,
+                  onPressed: () => setState(() => _tapToAdd = !_tapToAdd),
+                ),
+                _floatingControl(
+                  icon: Icons.fit_screen,
+                  tooltip: 'Fit route',
+                  onPressed: _fitRoute,
+                ),
+                _floatingControl(
+                  icon: Icons.layers,
+                  tooltip: 'Layers & Weather Mode',
+                  onPressed: _showLayerSheet,
+                ),
+                _floatingControl(
+                  icon: Icons.refresh,
+                  tooltip: 'Refresh Live Weather',
+                  loading: _loadingWx,
+                  onPressed: _fetchLiveMetars,
+                ),
+                _floatingControl(
+                  icon: Icons.my_location,
+                  tooltip: 'Center on North Carolina',
+                  onPressed: () => _mapCtrl.move(const LatLng(35.65, -79.4), 7.4),
+                ),
               ],
             ),
           ),
@@ -937,7 +987,6 @@ class _MapScreenState extends State<MapScreen> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // Header: summary + expand/collapse
           InkWell(
             onTap: () => setState(() => _sheetExpanded = !_sheetExpanded),
             child: Padding(
@@ -969,7 +1018,6 @@ class _MapScreenState extends State<MapScreen> {
 
           if (_sheetExpanded) ...[
             const SizedBox(height: 6),
-            // 3 Mode Tabs
             Row(
               children: [
                 _tabButton('ROUTE', _SheetTab.route),
@@ -1048,16 +1096,36 @@ class _MapScreenState extends State<MapScreen> {
         for (int i = 0; i < _route.length; i++)
           ListTile(
             dense: true,
-            contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 2),
             leading: _catPill(_route[i]),
             title: Text('${_route[i].id} — ${_route[i].name}',
                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
             subtitle: Text(_route[i].city, style: const TextStyle(fontSize: 11)),
-            trailing: IconButton(
-              tooltip: 'Remove ${_route[i].id}',
-              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-              icon: const Icon(Icons.close, size: 18),
-              onPressed: () => _removeAtWithUndo(i),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  tooltip: 'Move ${_route[i].id} up',
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                  icon: const Icon(Icons.arrow_upward, size: 16),
+                  onPressed: i > 0 ? () => _moveWaypoint(i, -1) : null,
+                ),
+                IconButton(
+                  tooltip: 'Move ${_route[i].id} down',
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                  icon: const Icon(Icons.arrow_downward, size: 16),
+                  onPressed: i < _route.length - 1 ? () => _moveWaypoint(i, 1) : null,
+                ),
+                IconButton(
+                  tooltip: 'Remove ${_route[i].id}',
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                  icon: const Icon(Icons.close, size: 18),
+                  onPressed: () => _removeAtWithUndo(i),
+                ),
+              ],
             ),
             onTap: () => setState(() {
               _selected = _route[i];
@@ -1068,7 +1136,10 @@ class _MapScreenState extends State<MapScreen> {
         Align(
           alignment: Alignment.centerRight,
           child: TextButton.icon(
-            onPressed: () => setState(() => _route.clear()),
+            onPressed: () => setState(() {
+              _route.clear();
+              _highlightedLegIndex = null;
+            }),
             icon: const Icon(Icons.delete_outline, size: 16),
             label: const Text('Clear Route'),
           ),
@@ -1120,7 +1191,7 @@ class _MapScreenState extends State<MapScreen> {
         const SizedBox(height: 6),
         Text(
           valid
-              ? 'ASSUMPTIONS: True course (°T) • Still-air estimates at ${_ktas!.toStringAsFixed(0)} KTAS, ${_gph!.toStringAsFixed(1)} GPH'
+              ? 'ASSUMPTIONS: True course (°T) • Still-air estimates at ${_ktas!.toStringAsFixed(0)} KTAS, ${_gph!.toStringAsFixed(1)} GPH. Tap a leg to highlight.'
               : 'Enter valid finite numbers > 0 for KTAS and GPH to calculate ETE/fuel.',
           style: TextStyle(
             fontSize: 10.5,
@@ -1140,32 +1211,47 @@ class _MapScreenState extends State<MapScreen> {
               final tc = trueCourse(a.pos, b.pos);
               final h = valid ? d / _ktas! : null;
               final f = h != null ? h * _gph! : null;
-              return Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Row(
-                  children: [
-                    Text(a.id, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5)),
-                    const SizedBox(width: 3),
-                    _catPill(a),
-                    const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 3),
-                      child: Icon(Icons.arrow_forward, size: 11, color: Color(0xFFFF2EE6)),
-                    ),
-                    Text(b.id, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5)),
-                    const SizedBox(width: 3),
-                    _catPill(b),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerRight,
-                        child: Text(
-                          '${tc.toString().padLeft(3, '0')}°T ${d.toStringAsFixed(1)}NM ${h != null ? _formatEte(h) : '—'} ${f != null ? '${f.toStringAsFixed(1)}g' : '—'}',
-                          style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
+              final selected = _highlightedLegIndex == i;
+              return InkWell(
+                onTap: () {
+                  setState(() {
+                    _highlightedLegIndex = selected ? null : i;
+                  });
+                },
+                borderRadius: BorderRadius.circular(8),
+                child: Container(
+                  margin: const EdgeInsets.symmetric(vertical: 2),
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: selected ? const Color(0xFF00E5FF).withOpacity(0.14) : Colors.transparent,
+                    border: Border.all(color: selected ? const Color(0xFF00E5FF) : Colors.transparent),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    children: [
+                      Text(a.id, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5)),
+                      const SizedBox(width: 3),
+                      _catPill(a),
+                      const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 3),
+                        child: Icon(Icons.arrow_forward, size: 11, color: Color(0xFFFF2EE6)),
+                      ),
+                      Text(b.id, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5)),
+                      const SizedBox(width: 3),
+                      _catPill(b),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerRight,
+                          child: Text(
+                            '${tc.toString().padLeft(3, '0')}°T ${d.toStringAsFixed(1)}NM ${h != null ? _formatEte(h) : '—'} ${f != null ? '${f.toStringAsFixed(1)}g' : '—'}',
+                            style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
+                          ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               );
             }),
@@ -1203,9 +1289,7 @@ class _MapScreenState extends State<MapScreen> {
                 borderRadius: BorderRadius.circular(4),
               ),
               child: Text(
-                w.isVor
-                    ? 'NAVAID'
-                    : '${_freshnessText(freshness)} • ${wx.obsLabel}',
+                w.isVor ? 'NAVAID' : '${_freshnessText(freshness)} • ${wx.obsLabel}',
                 style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: fc),
               ),
             ),
@@ -1306,6 +1390,15 @@ class _MapScreenState extends State<MapScreen> {
                   },
                 ),
               const Divider(),
+              SwitchListTile(
+                title: const Text('Route-Only Map View'),
+                subtitle: const Text('Hide unrelated airports and VORs'),
+                value: _routeOnly,
+                onChanged: (v) {
+                  setState(() => _routeOnly = v);
+                  Navigator.pop(context);
+                },
+              ),
               SwitchListTile(
                 title: const Text('Demo Weather Mode'),
                 subtitle: const Text('Show clearly labeled sample METARs when offline'),
