@@ -221,7 +221,10 @@ class _MapScreenState extends State<MapScreen> {
     final inHg = (hpa * 0.02953).toStringAsFixed(2);
     return '$inHg inHg';
   }
-
+  String _visFor(Waypoint w) {
+    final vis = _liveWx[w.id]?['visib'];
+    return vis != null ? '$vis SM' : (w.visibility ?? '—');
+  }
   String _ceilingFor(Waypoint w) {
     final clouds = _liveWx[w.id]?['clouds'];
     if (clouds is! List || clouds.isEmpty) {
@@ -249,9 +252,6 @@ class _MapScreenState extends State<MapScreen> {
       case 'LIFR': return Colors.purpleAccent;
       default: return Colors.grey;
     }
-  }
-    final vis = _liveWx[w.id]?['visib'];
-    return vis != null ? '$vis SM' : (w.visibility ?? '—');
   }
   final MapController _mapCtrl = MapController();
   bool _showWarning = true;
@@ -435,7 +435,7 @@ class _MapScreenState extends State<MapScreen> {
                             icon: const Icon(Icons.my_location, size: 20),
                             onPressed: () => _mapCtrl.move(const LatLng(35.7079, -79.8136), 8.2),
                             style: IconButton.styleFrom(backgroundColor: const Color(0xFF1A2633)),
-                          )
+                          ),
                           const SizedBox(width: 6),
 IconButton(
   tooltip: 'Refresh Live METARs',
@@ -450,7 +450,7 @@ IconButton(
   style: IconButton.styleFrom(
     backgroundColor: const Color(0xFF1A2633),
   ),
-),,
+),
                         ],
                       ),
                       const SizedBox(height: 8),
