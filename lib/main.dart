@@ -440,7 +440,7 @@ class _MapScreenState extends State<MapScreen> {
                             onPressed: () => _mapCtrl.move(const LatLng(35.7079, -79.8136), 8.2),
                             style: IconButton.styleFrom(backgroundColor: const Color(0xFF1A2633)),
                           ),
-                          const SizedBox(width: 6),
+                          const SizedBox(width: 4),
 IconButton(
   padding: EdgeInsets.zero,
   constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
