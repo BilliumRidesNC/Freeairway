@@ -427,14 +427,14 @@ class _MapScreenState extends State<MapScreen> {
                           ),
                           const SizedBox(width: 6),
                           IconButton(
-                            padding: EdgeInserts.zero,
+                            padding: EdgeInsets.zero,
                             constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
                             icon: const Icon(Icons.layers, size: 20),
                             onPressed: _showLayerSheet,
                             style: IconButton.styleFrom(backgroundColor: const Color(0xFF1A2633)),
                           ),
                           IconButton(
-                            padding: EdgeInserts.zero,
+                            padding: EdgeInsets.zero,
                             constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
                             icon: const Icon(Icons.my_location, size: 20),
                             onPressed: () => _mapCtrl.move(const LatLng(35.7079, -79.8136), 8.2),
@@ -442,7 +442,7 @@ class _MapScreenState extends State<MapScreen> {
                           ),
                           const SizedBox(width: 6),
 IconButton(
-  padding: EdgeInserts.zero,
+  padding: EdgeInsets.zero,
   constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
   tooltip: 'Refresh Live METARs',
   icon: _loadingWx
