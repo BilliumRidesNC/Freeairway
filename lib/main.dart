@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
@@ -30,293 +31,217 @@ class FreeAirwayApp extends StatelessWidget {
 
 class Waypoint {
   final String id;
+  final String? wxStationId; // Separate from airport ID when needed
   final String name;
   final String city;
   final bool isVor;
   final LatLng pos;
-  final String? flightCat; // VFR, MVFR, IFR, LIFR
-  final String? metar;
-  final String? wind;
-  final String? altimeter;
-  final String? visibility;
-  final String? ceiling;
   final String? runway;
   final String? freq;
   final String? elev;
 
   const Waypoint({
     required this.id,
+    this.wxStationId,
     required this.name,
     required this.city,
     required this.isVor,
     required this.pos,
-    this.flightCat,
-    this.metar,
-    this.wind,
-    this.altimeter,
-    this.visibility,
-    this.ceiling,
     this.runway,
     this.freq,
     this.elev,
   });
+
+  String get weatherId => wxStationId ?? id;
+}
+
+enum WxFreshness { current, stale, unavailable, demo }
+
+class StationWeather {
+  final String stationId;
+  final String? fltCat;
+  final String? rawOb;
+  final String? wind;
+  final String? altimeter;
+  final String? visibility;
+  final String? ceiling;
+  final DateTime? obsTime;
+  final bool isDemo;
+
+  const StationWeather({
+    required this.stationId,
+    this.fltCat,
+    this.rawOb,
+    this.wind,
+    this.altimeter,
+    this.visibility,
+    this.ceiling,
+    this.obsTime,
+    this.isDemo = false,
+  });
+
+  WxFreshness get freshness {
+    if (isDemo) return WxFreshness.demo;
+    if (obsTime == null) return WxFreshness.unavailable;
+    final age = DateTime.now().toUtc().difference(obsTime!);
+    return age.inMinutes <= 90 ? WxFreshness.current : WxFreshness.stale;
+  }
+
+  String get obsLabel {
+    if (obsTime == null) return 'NO TIME';
+    final hh = obsTime!.hour.toString().padLeft(2, '0');
+    final mm = obsTime!.minute.toString().padLeft(2, '0');
+    return '${hh}${mm}Z';
+  }
 }
 
 const List<Waypoint> kWaypoints = [
   // Piedmont / Triad / Triangle / Charlotte
   Waypoint(
     id: 'KHBI', name: 'Asheboro Regional', city: 'Asheboro, NC', isVor: false,
-    pos: LatLng(35.6545, -79.8947), flightCat: 'VFR',
-    metar: 'MOCK METAR KHBI 201755Z AUTO 24008KT 10SM FEW055 12/02 A3012 RMK A02',
-    wind: '240° at 8 kt', altimeter: '30.12 inHg', visibility: '10 SM',
-    ceiling: 'None (FEW 5,500)', runway: '5,501 ft', freq: '122.800', elev: '671 ft',
+    pos: LatLng(35.6545, -79.8947), runway: '5,501 ft', freq: '122.800', elev: '671 ft',
   ),
   Waypoint(
     id: 'KGSO', name: 'Piedmont Triad Intl', city: 'Greensboro, NC', isVor: false,
-    pos: LatLng(36.0978, -79.9373), flightCat: 'MVFR',
-    metar: 'MOCK METAR KGSO 201754Z 22010KT 5SM BR BKN022 11/08 A3010',
-    wind: '220° at 10 kt', altimeter: '30.10 inHg', visibility: '5 SM mist',
-    ceiling: 'BKN 2,200', runway: '10,001 ft', freq: '119.100', elev: '926 ft',
+    pos: LatLng(36.0978, -79.9373), runway: '10,001 ft', freq: '119.100', elev: '926 ft',
   ),
   Waypoint(
     id: 'KINT', name: 'Smith Reynolds', city: 'Winston-Salem, NC', isVor: false,
-    pos: LatLng(36.1337, -80.2220), flightCat: 'IFR',
-    metar: 'MOCK METAR KINT 201754Z 21007KT 2SM BR OVC007 10/09 A3009 RMK A02',
-    wind: '210° at 7 kt', altimeter: '30.09 inHg', visibility: '2 SM mist',
-    ceiling: 'OVC 700', runway: '6,655 ft', freq: '123.750', elev: '969 ft',
+    pos: LatLng(36.1337, -80.2220), runway: '6,655 ft', freq: '123.750', elev: '969 ft',
   ),
   Waypoint(
     id: 'KRDU', name: 'Raleigh-Durham Intl', city: 'Raleigh, NC', isVor: false,
-    pos: LatLng(35.8776, -78.7875), flightCat: 'VFR',
-    metar: 'MOCK METAR KRDU 201751Z 23009KT 10SM FEW060 13/03 A3013',
-    wind: '230° at 9 kt', altimeter: '30.13 inHg', visibility: '10 SM',
-    ceiling: 'None (FEW 6,000)', runway: '10,000 ft', freq: '127.450', elev: '435 ft',
+    pos: LatLng(35.8776, -78.7875), runway: '10,000 ft', freq: '127.450', elev: '435 ft',
   ),
   Waypoint(
     id: 'KCLT', name: 'Charlotte Douglas Intl', city: 'Charlotte, NC', isVor: false,
-    pos: LatLng(35.2140, -80.9431), flightCat: 'VFR',
-    metar: 'MOCK METAR KCLT 201752Z 23012G19KT 10SM BKN045 14/04 A3011',
-    wind: '230° at 12G19 kt', altimeter: '30.11 inHg', visibility: '10 SM',
-    ceiling: 'BKN 4,500', runway: '10,000 ft', freq: '118.100', elev: '748 ft',
+    pos: LatLng(35.2140, -80.9431), runway: '10,000 ft', freq: '118.100', elev: '748 ft',
   ),
   Waypoint(
     id: 'KBUY', name: 'Burlington-Alamance', city: 'Burlington, NC', isVor: false,
-    pos: LatLng(36.0485, -79.4749), flightCat: 'MVFR',
-    metar: 'MOCK METAR KBUY 201755Z AUTO 24006KT 4SM BR SCT020 BKN030 11/08 A3011',
-    wind: '240° at 6 kt', altimeter: '30.11 inHg', visibility: '4 SM mist',
-    ceiling: 'BKN 3,000', runway: '6,405 ft', freq: '122.700', elev: '617 ft',
+    pos: LatLng(36.0485, -79.4749), runway: '6,405 ft', freq: '122.700', elev: '617 ft',
   ),
   Waypoint(
     id: 'KEXX', name: 'Davidson County', city: 'Lexington, NC', isVor: false,
-    pos: LatLng(35.7811, -80.3038), flightCat: 'LIFR',
-    metar: 'MOCK METAR KEXX 201755Z AUTO 20004KT 0.5SM FG OVC003 09/09 A3008',
-    wind: '200° at 4 kt', altimeter: '30.08 inHg', visibility: '0.5 SM fog',
-    ceiling: 'OVC 300', runway: '5,004 ft', freq: '122.800', elev: '733 ft',
+    pos: LatLng(35.7811, -80.3038), runway: '5,004 ft', freq: '122.800', elev: '733 ft',
   ),
   Waypoint(
     id: 'KSOP', name: 'Moore County', city: 'Pinehurst, NC', isVor: false,
-    pos: LatLng(35.2376, -79.3888), flightCat: 'VFR',
-    metar: 'MOCK METAR KSOP 201755Z AUTO 23007KT 10SM CLR 13/02 A3014',
-    wind: '230° at 7 kt', altimeter: '30.14 inHg', visibility: '10 SM',
-    ceiling: 'Clear', runway: '6,502 ft', freq: '123.000', elev: '461 ft',
+    pos: LatLng(35.2376, -79.3888), runway: '6,502 ft', freq: '123.000', elev: '461 ft',
   ),
   Waypoint(
     id: 'KSCR', name: 'Siler City Municipal', city: 'Siler City, NC', isVor: false,
-    pos: LatLng(35.7042, -79.5042), flightCat: 'VFR',
-    metar: 'MOCK METAR KSCR 201755Z AUTO 23005KT 10SM CLR 12/03 A3012',
-    wind: '230° at 5 kt', altimeter: '30.12 inHg', visibility: '10 SM',
-    ceiling: 'Clear', runway: '5,000 ft', freq: '122.700', elev: '615 ft',
+    pos: LatLng(35.7042, -79.5042), runway: '5,000 ft', freq: '122.700', elev: '615 ft',
   ),
   Waypoint(
     id: 'KSVH', name: 'Statesville Regional', city: 'Statesville, NC', isVor: false,
-    pos: LatLng(35.7653, -80.9539), flightCat: 'VFR',
-    metar: 'MOCK METAR KSVH 201755Z AUTO 22008KT 10SM CLR 12/04 A3011',
-    wind: '220° at 8 kt', altimeter: '30.11 inHg', visibility: '10 SM',
-    ceiling: 'Clear', runway: '7,006 ft', freq: '122.800', elev: '965 ft',
+    pos: LatLng(35.7653, -80.9539), runway: '7,006 ft', freq: '122.800', elev: '965 ft',
   ),
   Waypoint(
     id: 'KJQF', name: 'Concord-Padgett Regional', city: 'Concord, NC', isVor: false,
-    pos: LatLng(35.3878, -80.7091), flightCat: 'VFR',
-    metar: 'MOCK METAR KJQF 201755Z AUTO 23010KT 10SM CLR 14/04 A3012',
-    wind: '230° at 10 kt', altimeter: '30.12 inHg', visibility: '10 SM',
-    ceiling: 'Clear', runway: '7,400 ft', freq: '126.250', elev: '705 ft',
+    pos: LatLng(35.3878, -80.7091), runway: '7,400 ft', freq: '126.250', elev: '705 ft',
   ),
   Waypoint(
     id: 'KRUQ', name: 'Mid-Carolina Regional', city: 'Salisbury, NC', isVor: false,
-    pos: LatLng(35.6457, -80.4856), flightCat: 'VFR',
-    metar: 'MOCK METAR KRUQ 201755Z AUTO 22007KT 10SM CLR 13/03 A3012',
-    wind: '220° at 7 kt', altimeter: '30.12 inHg', visibility: '10 SM',
-    ceiling: 'Clear', runway: '5,501 ft', freq: '122.800', elev: '773 ft',
+    pos: LatLng(35.6457, -80.4856), runway: '5,501 ft', freq: '122.800', elev: '773 ft',
   ),
   Waypoint(
     id: 'KTTA', name: 'Raleigh Executive Jetport', city: 'Sanford, NC', isVor: false,
-    pos: LatLng(35.5825, -79.1035), flightCat: 'VFR',
-    metar: 'MOCK METAR KTTA 201755Z AUTO 23007KT 10SM CLR 13/03 A3013',
-    wind: '230° at 7 kt', altimeter: '30.13 inHg', visibility: '10 SM',
-    ceiling: 'Clear', runway: '6,500 ft', freq: '122.725', elev: '246 ft',
+    pos: LatLng(35.5825, -79.1035), runway: '6,500 ft', freq: '122.725', elev: '246 ft',
   ),
   Waypoint(
     id: 'KJNX', name: 'Johnston Regional', city: 'Smithfield, NC', isVor: false,
-    pos: LatLng(35.5407, -78.3894), flightCat: 'VFR',
-    metar: 'MOCK METAR KJNX 201755Z AUTO 22008KT 10SM CLR 14/04 A3014',
-    wind: '220° at 8 kt', altimeter: '30.14 inHg', visibility: '10 SM',
-    ceiling: 'Clear', runway: '5,501 ft', freq: '122.800', elev: '167 ft',
+    pos: LatLng(35.5407, -78.3894), runway: '5,501 ft', freq: '122.800', elev: '167 ft',
   ),
 
   // Sandhills & Southern NC
   Waypoint(
     id: 'KFAY', name: 'Fayetteville Regional', city: 'Fayetteville, NC', isVor: false,
-    pos: LatLng(34.9912, -78.8803), flightCat: 'VFR',
-    metar: 'MOCK METAR KFAY 201753Z 21008KT 10SM FEW050 14/05 A3014',
-    wind: '210° at 8 kt', altimeter: '30.14 inHg', visibility: '10 SM',
-    ceiling: 'None (FEW 5,000)', runway: '7,709 ft', freq: '118.300', elev: '189 ft',
+    pos: LatLng(34.9912, -78.8803), runway: '7,709 ft', freq: '118.300', elev: '189 ft',
   ),
   Waypoint(
     id: 'KLBT', name: 'Lumberton Municipal', city: 'Lumberton, NC', isVor: false,
-    pos: LatLng(34.6095, -79.0609), flightCat: 'VFR',
-    metar: 'MOCK METAR KLBT 201755Z AUTO 21007KT 10SM CLR 15/06 A3015',
-    wind: '210° at 7 kt', altimeter: '30.15 inHg', visibility: '10 SM',
-    ceiling: 'Clear', runway: '5,001 ft', freq: '122.800', elev: '126 ft',
+    pos: LatLng(34.6095, -79.0609), runway: '5,001 ft', freq: '122.800', elev: '126 ft',
   ),
   Waypoint(
     id: 'KRCZ', name: 'Richmond County', city: 'Rockingham, NC', isVor: false,
-    pos: LatLng(34.8923, -79.7601), flightCat: 'VFR',
-    metar: 'MOCK METAR KRCZ 201755Z AUTO 22008KT 10SM CLR 14/04 A3013',
-    wind: '220° at 8 kt', altimeter: '30.13 inHg', visibility: '10 SM',
-    ceiling: 'Clear', runway: '5,001 ft', freq: '122.700', elev: '358 ft',
+    pos: LatLng(34.8923, -79.7601), runway: '5,001 ft', freq: '122.700', elev: '358 ft',
   ),
   Waypoint(
     id: 'KMEB', name: 'Laurinburg-Maxton', city: 'Maxton, NC', isVor: false,
-    pos: LatLng(34.7917, -79.3663), flightCat: 'VFR',
-    metar: 'MOCK METAR KMEB 201755Z AUTO 22007KT 10SM CLR 15/05 A3014',
-    wind: '220° at 7 kt', altimeter: '30.14 inHg', visibility: '10 SM',
-    ceiling: 'Clear', runway: '5,500 ft', freq: '122.800', elev: '218 ft',
+    pos: LatLng(34.7917, -79.3663), runway: '5,500 ft', freq: '122.800', elev: '218 ft',
   ),
 
   // Mountains & Foothills
   Waypoint(
     id: 'KAVL', name: 'Asheville Regional', city: 'Asheville, NC', isVor: false,
-    pos: LatLng(35.4362, -82.5418), flightCat: 'VFR',
-    metar: 'MOCK METAR KAVL 201754Z 19010KT 10SM SCT060 11/02 A3010',
-    wind: '190° at 10 kt', altimeter: '30.10 inHg', visibility: '10 SM',
-    ceiling: 'None (SCT 6,000)', runway: '8,001 ft', freq: '121.100', elev: '2,165 ft',
+    pos: LatLng(35.4362, -82.5418), runway: '8,001 ft', freq: '121.100', elev: '2,165 ft',
   ),
   Waypoint(
     id: 'KHKY', name: 'Hickory Regional', city: 'Hickory, NC', isVor: false,
-    pos: LatLng(35.7412, -81.3896), flightCat: 'VFR',
-    metar: 'MOCK METAR KHKY 201755Z AUTO 21008KT 10SM CLR 12/03 A3011',
-    wind: '210° at 8 kt', altimeter: '30.11 inHg', visibility: '10 SM',
-    ceiling: 'Clear', runway: '6,600 ft', freq: '122.800', elev: '1,189 ft',
+    pos: LatLng(35.7412, -81.3896), runway: '6,600 ft', freq: '122.800', elev: '1,189 ft',
   ),
   Waypoint(
     id: 'KTNB', name: 'Boone / Watauga County', city: 'Boone, NC', isVor: false,
-    pos: LatLng(36.1815, -81.5892), flightCat: 'MVFR',
-    metar: 'MOCK METAR KTNB 201755Z AUTO 20012KT 6SM BKN025 08/04 A3009',
-    wind: '200° at 12 kt', altimeter: '30.09 inHg', visibility: '6 SM',
-    ceiling: 'BKN 2,500', runway: '4,300 ft', freq: '122.700', elev: '3,182 ft',
+    pos: LatLng(36.1815, -81.5892), runway: '4,300 ft', freq: '122.700', elev: '3,182 ft',
   ),
   Waypoint(
     id: 'KMRN', name: 'Foothills Regional', city: 'Morganton, NC', isVor: false,
-    pos: LatLng(35.8199, -81.6119), flightCat: 'VFR',
-    metar: 'MOCK METAR KMRN 201755Z AUTO 21007KT 10SM CLR 11/03 A3011',
-    wind: '210° at 7 kt', altimeter: '30.11 inHg', visibility: '10 SM',
-    ceiling: 'Clear', runway: '5,000 ft', freq: '122.800', elev: '1,270 ft',
+    pos: LatLng(35.8199, -81.6119), runway: '5,000 ft', freq: '122.800', elev: '1,270 ft',
   ),
+  // Fixed: Western Carolina Regional (Andrews, NC) is KRHP (not KAND)
   Waypoint(
-    id: 'KDKV', name: 'Livermore Regional', city: 'Statesville / Mooresville, NC', isVor: false,
-    pos: LatLng(35.9182, -81.9547), flightCat: 'VFR',
-    metar: 'MOCK METAR KDKV 201755Z AUTO 20006KT 10SM CLR 10/02 A3010',
-    wind: '200° at 6 kt', altimeter: '30.10 inHg', visibility: '10 SM',
-    ceiling: 'Clear', runway: '4,400 ft', freq: '122.800', elev: '1,515 ft',
-  ),
-  Waypoint(
-    id: 'KAND', name: 'Western Carolina Regional', city: 'Andrews, NC', isVor: false,
-    pos: LatLng(35.1951, -83.8644), flightCat: 'MVFR',
-    metar: 'MOCK METAR KRHP 201755Z AUTO 18009KT 7SM BKN030 09/03 A3010',
-    wind: '180° at 9 kt', altimeter: '30.10 inHg', visibility: '7 SM',
-    ceiling: 'BKN 3,000', runway: '5,500 ft', freq: '122.800', elev: '1,698 ft',
+    id: 'KRHP', wxStationId: 'KRHP', name: 'Western Carolina Regional', city: 'Andrews, NC', isVor: false,
+    pos: LatLng(35.1951, -83.8644), runway: '5,500 ft', freq: '122.800', elev: '1,698 ft',
   ),
 
   // Coastal Plain & Outer Banks
   Waypoint(
     id: 'KILM', name: 'Wilmington Intl', city: 'Wilmington, NC', isVor: false,
-    pos: LatLng(34.2706, -77.9026), flightCat: 'VFR',
-    metar: 'MOCK METAR KILM 201753Z 20011KT 10SM FEW045 16/09 A3016',
-    wind: '200° at 11 kt', altimeter: '30.16 inHg', visibility: '10 SM',
-    ceiling: 'None (FEW 4,500)', runway: '8,016 ft', freq: '119.900', elev: '32 ft',
+    pos: LatLng(34.2706, -77.9026), runway: '8,016 ft', freq: '119.900', elev: '32 ft',
   ),
   Waypoint(
     id: 'KFFA', name: 'First Flight', city: 'Kill Devil Hills, NC', isVor: false,
-    pos: LatLng(36.0176, -75.6716), flightCat: 'VFR',
-    metar: 'MOCK METAR KFFA 201755Z AUTO 21014KT 10SM CLR 15/10 A3015',
-    wind: '210° at 14 kt', altimeter: '30.15 inHg', visibility: '10 SM',
-    ceiling: 'Clear', runway: '3,000 ft', freq: '122.800', elev: '13 ft',
+    pos: LatLng(36.0176, -75.6716), runway: '3,000 ft', freq: '122.800', elev: '13 ft',
   ),
   Waypoint(
     id: 'KPGV', name: 'Pitt-Greenville', city: 'Greenville, NC', isVor: false,
-    pos: LatLng(35.6353, -77.3853), flightCat: 'VFR',
-    metar: 'MOCK METAR KPGV 201755Z AUTO 21009KT 10SM CLR 15/07 A3015',
-    wind: '210° at 9 kt', altimeter: '30.15 inHg', visibility: '10 SM',
-    ceiling: 'Clear', runway: '6,500 ft', freq: '122.950', elev: '63 ft',
+    pos: LatLng(35.6353, -77.3853), runway: '6,500 ft', freq: '122.950', elev: '63 ft',
   ),
   Waypoint(
     id: 'KEWN', name: 'Coastal Carolina Regional', city: 'New Bern, NC', isVor: false,
-    pos: LatLng(35.0730, -77.0429), flightCat: 'VFR',
-    metar: 'MOCK METAR KEWN 201755Z AUTO 20010KT 10SM CLR 16/08 A3016',
-    wind: '200° at 10 kt', altimeter: '30.16 inHg', visibility: '10 SM',
-    ceiling: 'Clear', runway: '6,500 ft', freq: '125.000', elev: '19 ft',
+    pos: LatLng(35.0730, -77.0429), runway: '6,500 ft', freq: '125.000', elev: '19 ft',
   ),
   Waypoint(
     id: 'KOAJ', name: 'Albert J Ellis', city: 'Jacksonville, NC', isVor: false,
-    pos: LatLng(34.8291, -77.6121), flightCat: 'VFR',
-    metar: 'MOCK METAR KOAJ 201755Z AUTO 20009KT 10SM CLR 16/08 A3016',
-    wind: '200° at 9 kt', altimeter: '30.16 inHg', visibility: '10 SM',
-    ceiling: 'Clear', runway: '7,100 ft', freq: '123.700', elev: '94 ft',
+    pos: LatLng(34.8291, -77.6121), runway: '7,100 ft', freq: '123.700', elev: '94 ft',
   ),
   Waypoint(
     id: 'KMRH', name: 'Michael J Smith Field', city: 'Beaufort, NC', isVor: false,
-    pos: LatLng(34.7337, -76.6605), flightCat: 'VFR',
-    metar: 'MOCK METAR KMRH 201755Z AUTO 20012KT 10SM CLR 16/09 A3016',
-    wind: '200° at 12 kt', altimeter: '30.16 inHg', visibility: '10 SM',
-    ceiling: 'Clear', runway: '5,406 ft', freq: '122.800', elev: '7 ft',
+    pos: LatLng(34.7337, -76.6605), runway: '5,406 ft', freq: '122.800', elev: '7 ft',
   ),
   Waypoint(
     id: 'KISO', name: 'Kinston Regional Jetport', city: 'Kinston, NC', isVor: false,
-    pos: LatLng(35.3314, -77.6088), flightCat: 'VFR',
-    metar: 'MOCK METAR KISO 201755Z AUTO 21008KT 10SM CLR 15/07 A3015',
-    wind: '210° at 8 kt', altimeter: '30.15 inHg', visibility: '10 SM',
-    ceiling: 'Clear', runway: '11,500 ft', freq: '122.800', elev: '94 ft',
+    pos: LatLng(35.3314, -77.6088), runway: '11,500 ft', freq: '122.800', elev: '94 ft',
   ),
   Waypoint(
     id: 'KRWI', name: 'Rocky Mount-Wilson Regional', city: 'Rocky Mount, NC', isVor: false,
-    pos: LatLng(35.8563, -77.8919), flightCat: 'VFR',
-    metar: 'MOCK METAR KRWI 201755Z AUTO 22008KT 10SM CLR 14/05 A3014',
-    wind: '220° at 8 kt', altimeter: '30.14 inHg', visibility: '10 SM',
-    ceiling: 'Clear', runway: '7,100 ft', freq: '122.700', elev: '158 ft',
+    pos: LatLng(35.8563, -77.8919), runway: '7,100 ft', freq: '122.700', elev: '158 ft',
   ),
   Waypoint(
     id: 'KMQI', name: 'Dare County Regional', city: 'Manteo, NC', isVor: false,
-    pos: LatLng(35.9193, -75.6952), flightCat: 'VFR',
-    metar: 'MOCK METAR KMQI 201755Z AUTO 21013KT 10SM CLR 15/10 A3015',
-    wind: '210° at 13 kt', altimeter: '30.15 inHg', visibility: '10 SM',
-    ceiling: 'Clear', runway: '4,303 ft', freq: '122.800', elev: '14 ft',
+    pos: LatLng(35.9193, -75.6952), runway: '4,303 ft', freq: '122.800', elev: '14 ft',
   ),
   Waypoint(
     id: 'KSUT', name: 'Cape Fear Regional', city: 'Southport / Oak Island, NC', isVor: false,
-    pos: LatLng(33.9288, -78.0757), flightCat: 'VFR',
-    metar: 'MOCK METAR KSUT 201755Z AUTO 20011KT 10SM CLR 17/10 A3016',
-    wind: '200° at 11 kt', altimeter: '30.16 inHg', visibility: '10 SM',
-    ceiling: 'Clear', runway: '5,500 ft', freq: '122.800', elev: '25 ft',
+    pos: LatLng(33.9288, -78.0757), runway: '5,500 ft', freq: '122.800', elev: '25 ft',
   ),
   Waypoint(
     id: 'KHNZ', name: 'Henderson-Oxford', city: 'Oxford, NC', isVor: false,
-    pos: LatLng(36.3612, -78.5294), flightCat: 'VFR',
-    metar: 'MOCK METAR KHNZ 201755Z AUTO 22007KT 10SM CLR 13/04 A3013',
-    wind: '220° at 7 kt', altimeter: '30.13 inHg', visibility: '10 SM',
-    ceiling: 'Clear', runway: '5,000 ft', freq: '122.800', elev: '532 ft',
+    pos: LatLng(36.3612, -78.5294), runway: '5,000 ft', freq: '122.800', elev: '532 ft',
   ),
 
-  // Statewide VOR / VORTACs
+  // Statewide VOR / VORTACs (verify frequencies against current FAA NASR cycle)
   Waypoint(
     id: 'LIB', name: 'Liberty VORTAC', city: 'Liberty, NC', isVor: true,
     pos: LatLng(35.8117, -79.6126), freq: '113.00',
@@ -347,7 +272,7 @@ const List<Waypoint> kWaypoints = [
   ),
   Waypoint(
     id: 'ISO', name: 'Kinston VORTAC', city: 'Kinston, NC', isVor: true,
-    pos: LatLng(35.3325, -77.6097), freq: '109.60',
+    pos: LatLng(35.3325, -77.6097), freq: 'N/A (verify NASR)',
   ),
   Waypoint(
     id: 'TYI', name: 'Tar River VORTAC', city: 'Rocky Mount, NC', isVor: true,
@@ -385,22 +310,29 @@ class MapScreen extends StatefulWidget {
   State<MapScreen> createState() => _MapScreenState();
 }
 
-class _MapScreenState extends State<MapScreen> {
-  Map<String, Map<String, dynamic>> _liveWx = {};
-  bool _loadingWx = false;
-  DateTime? _lastWxFetch;
+enum _SheetTab { route, navlog, airport }
 
+class _MapScreenState extends State<MapScreen> {
   final MapController _mapCtrl = MapController();
-  double _zoom = 8.2;
+  final TextEditingController _searchCtrl = TextEditingController();
+
+  Map<String, StationWeather> _liveWx = {};
+  bool _loadingWx = false;
+  bool _demoMode = false;
+  String? _lastWxError;
+
+  double _zoom = 7.4;
   bool _showWarning = true;
   bool _tapToAdd = false;
-  bool _navLogExpanded = false;
-  String _basemap = 'dark'; // dark, street, sat
-  final List<Waypoint> _route = [kWaypoints[0], kWaypoints[34], kWaypoints[4]]; // KHBI -> LIB -> KCLT
+  bool _sheetExpanded = false;
+  _SheetTab _activeTab = _SheetTab.route;
+  String _basemap = 'street'; // street, sat
+
+  final List<Waypoint> _route = [];
   Waypoint? _selected;
-  double _ktas = 100;
-  double _gph = 5.0;
-  final TextEditingController _identCtrl = TextEditingController();
+
+  double? _ktas = 100;
+  double? _gph = 5.0;
 
   @override
   void initState() {
@@ -410,117 +342,131 @@ class _MapScreenState extends State<MapScreen> {
 
   @override
   void dispose() {
-    _identCtrl.dispose();
+    _searchCtrl.dispose();
     super.dispose();
   }
 
+  StationWeather _weatherFor(Waypoint w) {
+    if (_demoMode) {
+      return StationWeather(
+        stationId: w.weatherId,
+        fltCat: 'VFR',
+        rawOb: 'DEMO METAR ${w.weatherId} 211500Z AUTO 23008KT 10SM FEW055 12/03 A3012',
+        wind: '230° at 8 kt',
+        altimeter: '30.12 inHg',
+        visibility: '10 SM',
+        ceiling: 'FEW 5,500 ft',
+        obsTime: DateTime.now().toUtc(),
+        isDemo: true,
+      );
+    }
+    return _liveWx[w.weatherId] ??
+        StationWeather(stationId: w.weatherId);
+  }
+
   Future<void> _fetchLiveMetars() async {
-    final ids = kWaypoints.where((w) => !w.isVor).map((w) => w.id).join(',');
+    if (_loadingWx) return; // Prevent overlapping refreshes
+    final ids = kWaypoints
+        .where((w) => !w.isVor)
+        .map((w) => w.weatherId)
+        .toSet()
+        .join(',');
     final url = Uri.parse(
       'https://aviationweather.gov/api/data/metar?ids=$ids&format=json',
     );
-    setState(() => _loadingWx = true);
+    setState(() {
+      _loadingWx = true;
+      _lastWxError = null;
+    });
     try {
-      final res = await http.get(url, headers: {'User-Agent': 'FreeAirway/0.1'});
+      final res = await http
+          .get(url, headers: {'User-Agent': 'FreeAirway/0.2-alpha'})
+          .timeout(const Duration(seconds: 10));
       if (res.statusCode == 200) {
         final List data = jsonDecode(res.body);
-        final updated = <String, Map<String, dynamic>>{};
+        final updated = <String, StationWeather>{};
         for (final item in data) {
+          if (item is! Map) continue;
           final icao = item['icaoId'] as String?;
-          if (icao != null) updated[icao] = Map<String, dynamic>.from(item);
+          if (icao == null) continue;
+
+          DateTime? obsTime;
+          final obsRaw = item['obsTime'];
+          if (obsRaw is num) {
+            obsTime = DateTime.fromMillisecondsSinceEpoch(
+              obsRaw.toInt() * 1000,
+              isUtc: true,
+            );
+          }
+
+          final dir = item['wdir'];
+          final spd = item['wspd'];
+          final gst = item['wgst'];
+          String? wind;
+          if (spd is num) {
+            final dLabel = dir == null ? 'VRB' : '$dir°';
+            wind = gst is num ? '$dLabel at ${spd}G$gst kt' : '$dLabel at $spd kt';
+          }
+
+          final hpa = item['altim'];
+          final altim = hpa is num ? '${(hpa * 0.02953).toStringAsFixed(2)} inHg' : null;
+
+          final visRaw = item['visib'];
+          final vis = visRaw != null ? '$visRaw SM' : null;
+
+          String? ceiling;
+          final clouds = item['clouds'];
+          if (clouds is List && clouds.isNotEmpty) {
+            for (final c in clouds) {
+              if (c is Map) {
+                final cover = c['cover'] as String?;
+                final base = c['base'];
+                if (cover == 'BKN' || cover == 'OVC' || cover == 'VV') {
+                  ceiling = base != null ? '$cover $base ft' : cover;
+                  break;
+                }
+              }
+            }
+            if (ceiling == null && clouds.first is Map) {
+              final first = clouds.first as Map;
+              final cover = first['cover'] ?? 'CLR';
+              final base = first['base'];
+              ceiling = base != null ? 'None ($cover $base)' : cover.toString();
+            }
+          }
+
+          updated[icao] = StationWeather(
+            stationId: icao,
+            fltCat: item['fltCat'] as String?,
+            rawOb: item['rawOb'] as String?,
+            wind: wind,
+            altimeter: altim,
+            visibility: vis,
+            ceiling: ceiling,
+            obsTime: obsTime,
+          );
         }
         if (mounted) {
-          setState(() {
-            _liveWx = updated;
-            _lastWxFetch = DateTime.now().toUtc();
-          });
+          setState(() => _liveWx = updated);
+        }
+      } else {
+        if (mounted) {
+          setState(() => _lastWxError = 'HTTP ${res.statusCode}');
         }
       }
+    } on TimeoutException {
+      if (mounted) setState(() => _lastWxError = 'Request timed out');
     } catch (_) {
-      // Keep mock/last-known values if offline or blocked
+      if (mounted) setState(() => _lastWxError = 'Offline or unavailable');
     } finally {
       if (mounted) setState(() => _loadingWx = false);
     }
   }
 
-  String _wxTimestampLabel() {
-    if (_lastWxFetch == null) return 'MOCK';
-    final hh = _lastWxFetch!.hour.toString().padLeft(2, '0');
-    final mm = _lastWxFetch!.minute.toString().padLeft(2, '0');
-    return 'WX ${hh}${mm}Z';
-  }
-
-  ({int mh, double gs, bool usedWind}) _windCorrectedLeg(Waypoint from, int tc) {
-    final wx = _liveWx[from.id];
-    final wdirRaw = wx?['wdir'];
-    final wspdRaw = wx?['wspd'];
-    const magVarWest = 9.0; // West is best (+9°)
-
-    if (wdirRaw is num && wspdRaw is num && _ktas > 0 && wspdRaw > 0) {
-      final wdir = wdirRaw.toDouble();
-      final wspd = wspdRaw.toDouble();
-      final windAngleRad = (wdir - tc) * math.pi / 180;
-      final sinWca = (wspd * math.sin(windAngleRad)) / _ktas;
-      final clamped = sinWca.clamp(-0.99, 0.99);
-      final wcaRad = math.asin(clamped);
-      final wcaDeg = wcaRad * 180 / math.pi;
-      final gs = _ktas * math.cos(wcaRad) - wspd * math.cos(windAngleRad);
-      final mh = ((tc + wcaDeg + magVarWest).round() + 360) % 360;
-      return (mh: mh, gs: gs > 10 ? gs : 10, usedWind: true);
-    }
-
-    final mh = ((tc + magVarWest).round() + 360) % 360;
-    return (mh: mh, gs: _ktas, usedWind: false);
-  }
-
-  String? _flightCatFor(Waypoint w) =>
-      _liveWx[w.id]?['fltCat'] as String? ?? w.flightCat;
-
-  String? _metarFor(Waypoint w) =>
-      _liveWx[w.id]?['rawOb'] as String? ?? w.metar;
-
-  String _windFor(Waypoint w) {
-    final wx = _liveWx[w.id];
-    if (wx == null) return w.wind ?? '—';
-    final dir = wx['wdir'] ?? 'VRB';
-    final spd = wx['wspd'] ?? 0;
-    final gst = wx['wgst'];
-    return gst != null ? '$dir° at ${spd}G$gst kt' : '$dir° at $spd kt';
-  }
-
-  String _altimFor(Waypoint w) {
-    final hpa = _liveWx[w.id]?['altim'];
-    if (hpa == null) return w.altimeter ?? '—';
-    final inHg = (hpa * 0.02953).toStringAsFixed(2);
-    return '$inHg inHg';
-  }
-
-  String _visFor(Waypoint w) {
-    final vis = _liveWx[w.id]?['visib'];
-    return vis != null ? '$vis SM' : (w.visibility ?? '—');
-  }
-
-  String _ceilingFor(Waypoint w) {
-    final clouds = _liveWx[w.id]?['clouds'];
-    if (clouds is! List || clouds.isEmpty) {
-      return _liveWx.containsKey(w.id) ? 'CLR' : (w.ceiling ?? '—');
-    }
-    for (final c in clouds) {
-      final cover = c['cover'] as String?;
-      final base = c['base'];
-      if (cover == 'BKN' || cover == 'OVC' || cover == 'VV') {
-        return base != null ? '$cover $base ft' : cover!;
-      }
-    }
-    final first = clouds.first;
-    final cover = first['cover'] ?? 'CLR';
-    final base = first['base'];
-    return base != null ? 'None ($cover $base)' : cover.toString();
-  }
-
-  Color _liveCatColor(Waypoint w) {
-    if (w.isVor) return Colors.cyanAccent;
-    switch (_flightCatFor(w)) {
+  Color _catColor(Waypoint w, StationWeather wx) {
+    if (w.isVor) return const Color(0xFF00E5FF);
+    if (wx.freshness == WxFreshness.unavailable) return Colors.grey;
+    switch (wx.fltCat) {
       case 'VFR':
         return Colors.greenAccent;
       case 'MVFR':
@@ -534,25 +480,102 @@ class _MapScreenState extends State<MapScreen> {
     }
   }
 
-  String get _tileUrl {
-    switch (_basemap) {
-      case 'street':
-        return 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
-      case 'sat':
-        return 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
-      default:
-        return 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+  String _freshnessText(WxFreshness f) {
+    switch (f) {
+      case WxFreshness.current:
+        return 'CURRENT';
+      case WxFreshness.stale:
+        return 'STALE';
+      case WxFreshness.demo:
+        return 'DEMO';
+      case WxFreshness.unavailable:
+        return 'UNAVAILABLE';
     }
   }
 
-  void _addByIdent(String raw) {
+  Color _freshnessColor(WxFreshness f) {
+    switch (f) {
+      case WxFreshness.current:
+        return Colors.greenAccent;
+      case WxFreshness.stale:
+        return Colors.amberAccent;
+      case WxFreshness.demo:
+        return Colors.cyanAccent;
+      case WxFreshness.unavailable:
+        return Colors.white54;
+    }
+  }
+
+  String get _tileUrl {
+    return _basemap == 'sat'
+        ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+        : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+  }
+
+  void _fitRoute() {
+    if (_route.isEmpty) {
+      _mapCtrl.move(const LatLng(35.65, -79.4), 7.4);
+      return;
+    }
+    if (_route.length == 1) {
+      _mapCtrl.move(_route.first.pos, 9.5);
+      return;
+    }
+    final bounds = LatLngBounds.fromPoints(_route.map((w) => w.pos).toList());
+    _mapCtrl.fitCamera(
+      CameraFit.bounds(
+        bounds: bounds,
+        padding: const EdgeInsets.fromLTRB(48, 120, 48, 180),
+      ),
+    );
+  }
+
+  void _loadSampleRoute() {
+    final khbi = kWaypoints.firstWhere((w) => w.id == 'KHBI');
+    final kilm = kWaypoints.firstWhere((w) => w.id == 'KILM');
+    final kffa = kWaypoints.firstWhere((w) => w.id == 'KFFA');
+    setState(() {
+      _route
+        ..clear()
+        ..addAll([khbi, kilm, kffa]);
+      _activeTab = _SheetTab.route;
+    });
+    _fitRoute();
+  }
+
+  void _removeAtWithUndo(int index) {
+    final removed = _route[index];
+    setState(() => _route.removeAt(index));
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Removed ${removed.id}'),
+        action: SnackBarAction(
+          label: 'UNDO',
+          onPressed: () {
+            setState(() {
+              final target = index <= _route.length ? index : _route.length;
+              _route.insert(target, removed);
+            });
+          },
+        ),
+        duration: const Duration(seconds: 4),
+      ),
+    );
+  }
+
+  void _handleSearch(String raw) {
     final q = raw.trim().toLowerCase();
     if (q.isEmpty) return;
 
     final exact = kWaypoints.where((w) => w.id.toLowerCase() == q).toList();
     if (exact.isNotEmpty) {
-      setState(() => _route.add(exact.first));
-      _identCtrl.clear();
+      setState(() {
+        _route.add(exact.first);
+        _selected = exact.first;
+        _activeTab = _SheetTab.route;
+      });
+      _searchCtrl.clear();
       return;
     }
 
@@ -564,8 +587,12 @@ class _MapScreenState extends State<MapScreen> {
         .toList();
 
     if (matches.length == 1) {
-      setState(() => _route.add(matches.first));
-      _identCtrl.clear();
+      setState(() {
+        _route.add(matches.first);
+        _selected = matches.first;
+        _activeTab = _SheetTab.route;
+      });
+      _searchCtrl.clear();
     } else if (matches.length > 1) {
       showModalBottomSheet(
         context: context,
@@ -588,8 +615,12 @@ class _MapScreenState extends State<MapScreen> {
                     title: Text('${w.id} — ${w.name}', style: const TextStyle(fontWeight: FontWeight.bold)),
                     subtitle: Text(w.city),
                     onTap: () {
-                      setState(() => _route.add(w));
-                      _identCtrl.clear();
+                      setState(() {
+                        _route.add(w);
+                        _selected = w;
+                        _activeTab = _SheetTab.route;
+                      });
+                      _searchCtrl.clear();
                       Navigator.pop(context);
                     },
                   ),
@@ -608,6 +639,9 @@ class _MapScreenState extends State<MapScreen> {
     }
   }
 
+  bool get _validPerf =>
+      _ktas != null && _ktas!.isFinite && _ktas! > 0 && _gph != null && _gph!.isFinite && _gph! > 0;
+
   String _formatEte(double hours) {
     final mins = (hours * 60).round();
     final h = mins ~/ 60;
@@ -618,18 +652,15 @@ class _MapScreenState extends State<MapScreen> {
   @override
   Widget build(BuildContext context) {
     double totalNm = 0;
-    double totalHours = 0;
     for (int i = 0; i < _route.length - 1; i++) {
-      final a = _route[i];
-      final b = _route[i + 1];
-      final d = distNm(a.pos, b.pos);
-      final tc = trueCourse(a.pos, b.pos);
-      final nav = _windCorrectedLeg(a, tc);
-      totalNm += d;
-      totalHours += nav.gs > 0 ? d / nav.gs : 0.0;
+      totalNm += distNm(_route[i].pos, _route[i + 1].pos);
     }
-    final totalFuel = totalHours * _gph;
-    final showLabels = _zoom >= 8.0;
+    final validPerf = _validPerf;
+    final totalHours = validPerf ? totalNm / _ktas! : null;
+    final totalFuel = (totalHours != null) ? totalHours * _gph! : null;
+
+    // Zoom-aware decluttering: below zoom 8.0, show labels only for route waypoints
+    final showAllLabels = _zoom >= 8.0;
 
     return Scaffold(
       body: Stack(
@@ -646,7 +677,10 @@ class _MapScreenState extends State<MapScreen> {
               },
             ),
             children: [
-              TileLayer(urlTemplate: _tileUrl, userAgentPackageName: 'com.billium.freeairway'),
+              TileLayer(
+                urlTemplate: _tileUrl,
+                userAgentPackageName: 'com.billium.freeairway',
+              ),
               if (_route.length >= 2)
                 PolylineLayer(
                   polylines: [
@@ -660,46 +694,62 @@ class _MapScreenState extends State<MapScreen> {
               MarkerLayer(
                 markers: kWaypoints.map((w) {
                   final inRoute = _route.any((r) => r.id == w.id);
-                  final c = _liveCatColor(w);
-                  final displayLabel = showLabels || inRoute || !w.isVor;
+                  final wx = _weatherFor(w);
+                  final c = _catColor(w, wx);
+                  final displayLabel = showAllLabels || inRoute;
                   return Marker(
                     point: w.pos,
-                    width: 72,
-                    height: 52,
+                    width: 68,
+                    height: 48,
                     child: GestureDetector(
                       onTap: () {
                         if (_tapToAdd) {
-                          setState(() => _route.add(w));
+                          setState(() {
+                            _route.add(w);
+                            _activeTab = _SheetTab.route;
+                          });
                         } else {
-                          setState(() => _selected = w);
+                          setState(() {
+                            _selected = w;
+                            _activeTab = _SheetTab.airport;
+                            _sheetExpanded = true;
+                          });
                         }
                       },
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (displayLabel)
+                      child: Semantics(
+                        label: '${w.id} ${w.name}',
+                        button: true,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (displayLabel)
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                decoration: BoxDecoration(
+                                  color: inRoute ? const Color(0xFFFF2EE6) : const Color(0xCC0A0F14),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: Text(
+                                  w.id,
+                                  style: const TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ),
+                            const SizedBox(height: 2),
                             Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                              width: w.isVor ? 15 : 13,
+                              height: w.isVor ? 15 : 13,
                               decoration: BoxDecoration(
-                                color: inRoute ? const Color(0xFFFF2EE6) : const Color(0xCC0A0F14),
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                              child: Text(
-                                w.id,
-                                style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Colors.white),
+                                color: c.withOpacity(0.28),
+                                border: Border.all(color: c, width: 2.5),
+                                shape: w.isVor ? BoxShape.rectangle : BoxShape.circle,
                               ),
                             ),
-                          const SizedBox(height: 2),
-                          Container(
-                            width: w.isVor ? 15 : 13,
-                            height: w.isVor ? 15 : 13,
-                            decoration: BoxDecoration(
-                              color: c.withOpacity(0.25),
-                              border: Border.all(color: c, width: 2.5),
-                              shape: w.isVor ? BoxShape.rectangle : BoxShape.circle,
-                            ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   );
@@ -708,7 +758,7 @@ class _MapScreenState extends State<MapScreen> {
             ],
           ),
 
-          // Top HUD
+          // Slim Map-First Top Bar (48 dp touch targets)
           SafeArea(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -716,7 +766,7 @@ class _MapScreenState extends State<MapScreen> {
                 if (_showWarning)
                   Container(
                     margin: const EdgeInsets.fromLTRB(10, 6, 10, 4),
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                     decoration: BoxDecoration(
                       color: const Color(0xE6261E07),
                       border: Border.all(color: const Color(0xFFF59E0B)),
@@ -724,142 +774,86 @@ class _MapScreenState extends State<MapScreen> {
                     ),
                     child: Row(
                       children: [
-                        const Icon(Icons.warning_amber_rounded, color: Color(0xFFF59E0B), size: 18),
+                        const Icon(Icons.warning_amber_rounded, color: Color(0xFFF59E0B), size: 16),
                         const SizedBox(width: 6),
                         const Expanded(
                           child: Text(
-                            'PROTOTYPE — CYCLE EXPIRED — NOT FOR REAL-WORLD NAVIGATION',
-                            style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Color(0xFFFCD34D)),
+                            'ALPHA PROTOTYPE — VERIFY AGAINST OFFICIAL FAA DATA',
+                            style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFFFCD34D)),
                           ),
                         ),
-                        GestureDetector(
-                          onTap: () => setState(() => _showWarning = false),
-                          child: const Icon(Icons.close, color: Color(0xFFFCD34D), size: 16),
+                        IconButton(
+                          tooltip: 'Dismiss warning',
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                          icon: const Icon(Icons.close, color: Color(0xFFFCD34D), size: 16),
+                          onPressed: () => setState(() => _showWarning = false),
                         ),
                       ],
                     ),
                   ),
                 Container(
                   margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  padding: const EdgeInsets.all(10),
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(
-                    color: const Color(0xE60E161E),
+                    color: const Color(0xEE0E161E),
                     border: Border.all(color: Colors.white12),
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: Column(
+                  child: Row(
                     children: [
-                      Row(
-                        children: [
-                          const Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'FREEAIRWAY',
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w900,
-                                  color: Color(0xFFFF2EE6),
-                                  letterSpacing: 1.1,
-                                ),
-                              ),
-                              Text(
-                                'FLIGHT PLAN',
-                                style: TextStyle(fontSize: 10, color: Colors.white60, letterSpacing: 1),
-                              ),
-                            ],
+                      Expanded(
+                        child: TextField(
+                          controller: _searchCtrl,
+                          textCapitalization: TextCapitalization.characters,
+                          decoration: const InputDecoration(
+                            hintText: 'Search airport or navaid',
+                            hintStyle: TextStyle(fontSize: 13, color: Colors.white54),
+                            prefixIcon: Icon(Icons.search, size: 20, color: Color(0xFF00E5FF)),
+                            border: InputBorder.none,
+                            isDense: true,
                           ),
-                          const Spacer(),
-                          ElevatedButton.icon(
-                            onPressed: () => setState(() => _tapToAdd = !_tapToAdd),
-                            icon: const Icon(Icons.touch_app, size: 14),
-                            label: const Text('ADD', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: _tapToAdd ? const Color(0xFFFF2EE6) : const Color(0xFF1A2633),
-                              foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          IconButton(
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-                            icon: const Icon(Icons.layers, size: 20),
-                            onPressed: _showLayerSheet,
-                            style: IconButton.styleFrom(backgroundColor: const Color(0xFF1A2633)),
-                          ),
-                          IconButton(
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-                            icon: const Icon(Icons.my_location, size: 20),
-                            onPressed: () => _mapCtrl.move(const LatLng(35.65, -79.4), 7.4),
-                            style: IconButton.styleFrom(backgroundColor: const Color(0xFF1A2633)),
-                          ),
-                          const SizedBox(width: 4),
-                          IconButton(
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-                            tooltip: 'Refresh Live METARs',
-                            icon: _loadingWx
-                                ? const SizedBox(
-                                    width: 16,
-                                    height: 16,
-                                    child: CircularProgressIndicator(strokeWidth: 2),
-                                  )
-                                : const Icon(Icons.refresh, size: 20),
-                            onPressed: _fetchLiveMetars,
-                            style: IconButton.styleFrom(backgroundColor: const Color(0xFF1A2633)),
-                          ),
-                        ],
+                          onSubmitted: _handleSearch,
+                        ),
                       ),
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: SingleChildScrollView(
-                              scrollDirection: Axis.horizontal,
-                              child: Row(
-                                children: [
-                                  for (int i = 0; i < _route.length; i++) ...[
-                                    if (i > 0)
-                                      const Padding(
-                                        padding: EdgeInsets.symmetric(horizontal: 4),
-                                        child: Icon(Icons.arrow_forward, size: 14, color: Color(0xFFFF2EE6)),
-                                      ),
-                                    InputChip(
-                                      label: Text(_route[i].id, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                                      onDeleted: () => setState(() => _route.removeAt(i)),
-                                      deleteIconColor: Colors.white70,
-                                      backgroundColor: const Color(0xFF1A2633),
-                                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                    ),
-                                  ],
-                                  const SizedBox(width: 6),
-                                  SizedBox(
-                                    width: 100,
-                                    child: TextField(
-                                      controller: _identCtrl,
-                                      textCapitalization: TextCapitalization.characters,
-                                      decoration: const InputDecoration(
-                                        hintText: '+ ID/CITY',
-                                        hintStyle: TextStyle(fontSize: 11, color: Colors.white54),
-                                        isDense: true,
-                                        border: OutlineInputBorder(),
-                                      ),
-                                      onSubmitted: _addByIdent,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          IconButton(
-                            icon: const Icon(Icons.delete_outline, size: 20),
-                            onPressed: () => setState(() => _route.clear()),
-                            style: IconButton.styleFrom(backgroundColor: const Color(0xFF1A2633)),
-                          ),
-                        ],
+                      IconButton(
+                        tooltip: 'Tap map to add waypoint',
+                        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                        icon: Icon(
+                          Icons.touch_app,
+                          color: _tapToAdd ? const Color(0xFFFF2EE6) : Colors.white,
+                        ),
+                        onPressed: () => setState(() => _tapToAdd = !_tapToAdd),
+                      ),
+                      IconButton(
+                        tooltip: 'Fit route',
+                        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                        icon: const Icon(Icons.fit_screen),
+                        onPressed: _fitRoute,
+                      ),
+                      IconButton(
+                        tooltip: 'Layers & Weather Mode',
+                        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                        icon: const Icon(Icons.layers),
+                        onPressed: _showLayerSheet,
+                      ),
+                      IconButton(
+                        tooltip: 'Refresh Live Weather',
+                        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                        icon: _loadingWx
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.refresh),
+                        onPressed: _fetchLiveMetars,
+                      ),
+                      IconButton(
+                        tooltip: 'Center on North Carolina',
+                        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                        icon: const Icon(Icons.my_location),
+                        onPressed: () => _mapCtrl.move(const LatLng(35.65, -79.4), 7.4),
                       ),
                     ],
                   ),
@@ -868,31 +862,43 @@ class _MapScreenState extends State<MapScreen> {
                   Container(
                     margin: const EdgeInsets.only(top: 4),
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                    decoration: BoxDecoration(color: const Color(0xFFFF2EE6), borderRadius: BorderRadius.circular(20)),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFF2EE6),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
                     child: const Text(
                       'TAP AN AIRPORT OR VOR TO ADD IT TO THE ROUTE',
-                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white),
+                      style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Colors.white),
                     ),
                   ),
               ],
             ),
           ),
 
-          // Airport / VOR Detail Card
-          if (_selected != null)
-            Positioned(
-              left: 10,
-              right: 10,
-              bottom: 92 + MediaQuery.of(context).padding.bottom,
-              child: _buildSelectedCard(_selected!),
-            ),
-
-          // Collapsible NavLog Drawer
+          // Map Attribution + Unified Bottom Panel
           Positioned(
             left: 10,
             right: 10,
             bottom: 10 + MediaQuery.of(context).padding.bottom,
-            child: _buildNavLog(totalNm, totalHours, totalFuel),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  margin: const EdgeInsets.only(bottom: 6),
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: const Color(0xCC0A0F14),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    _basemap == 'sat' ? '© Esri World Imagery' : '© OpenStreetMap contributors',
+                    style: const TextStyle(fontSize: 9.5, color: Colors.white70),
+                  ),
+                ),
+                _buildUnifiedBottomSheet(totalNm, totalHours, totalFuel),
+              ],
+            ),
           ),
         ],
       ),
@@ -900,94 +906,371 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   Widget _catPill(Waypoint w) {
-    final c = _liveCatColor(w);
-    final label = w.isVor ? 'VOR' : (_flightCatFor(w) ?? '—');
+    final wx = _weatherFor(w);
+    final c = _catColor(w, wx);
+    final label = w.isVor ? 'VOR' : (wx.fltCat ?? 'N/A');
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
       decoration: BoxDecoration(
-        color: c.withOpacity(0.2),
+        color: c.withOpacity(0.18),
         border: Border.all(color: c, width: 1),
         borderRadius: BorderRadius.circular(4),
       ),
       child: Text(
         label,
-        style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: c),
+        style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: c),
       ),
     );
   }
 
-  Widget _buildSelectedCard(Waypoint w) {
-    final c = _liveCatColor(w);
+  Widget _buildUnifiedBottomSheet(double totalNm, double? totalHours, double? totalFuel) {
     return Container(
-      padding: const EdgeInsets.all(14),
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.of(context).size.height * (_sheetExpanded ? 0.48 : 0.16),
+      ),
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
       decoration: BoxDecoration(
-        color: const Color(0xF5101820),
+        color: const Color(0xF50E161E),
         border: Border.all(color: Colors.white12),
         borderRadius: BorderRadius.circular(14),
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Row(
-            children: [
-              Text(w.id, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(5)),
-                child: Text(
-                  w.isVor ? 'VORTAC' : (_flightCatFor(w) ?? ''),
-                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.black),
-                ),
-              ),
-              const Spacer(),
-              IconButton(icon: const Icon(Icons.close), onPressed: () => setState(() => _selected = null)),
-            ],
-          ),
-          Text('${w.name} • ${w.city}', style: const TextStyle(color: Colors.white70)),
-          if (w.metar != null) ...[
-            const SizedBox(height: 8),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(color: const Color(0xFF070B0E), borderRadius: BorderRadius.circular(8)),
-              child: Text(
-                _metarFor(w)!,
-                style: const TextStyle(fontFamily: 'monospace', fontSize: 11.5, color: Color(0xFFFCD34D)),
+          // Header: summary + expand/collapse
+          InkWell(
+            onTap: () => setState(() => _sheetExpanded = !_sheetExpanded),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(
+                children: [
+                  _stat('DIST', '${totalNm.toStringAsFixed(1)} NM'),
+                  const SizedBox(width: 14),
+                  _stat('ETE', totalHours != null ? _formatEte(totalHours) : '—'),
+                  const SizedBox(width: 14),
+                  _stat('FUEL', totalFuel != null ? '${totalFuel.toStringAsFixed(1)} gal' : '—'),
+                  const Spacer(),
+                  if (_demoMode)
+                    Container(
+                      margin: const EdgeInsets.only(right: 8),
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: Colors.cyanAccent.withOpacity(0.2),
+                        border: Border.all(color: Colors.cyanAccent),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: const Text('DEMO WX', style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Colors.cyanAccent)),
+                    ),
+                  Icon(_sheetExpanded ? Icons.keyboard_arrow_down : Icons.keyboard_arrow_up),
+                ],
               ),
             ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 16,
-              runSpacing: 6,
+          ),
+
+          if (_sheetExpanded) ...[
+            const SizedBox(height: 6),
+            // 3 Mode Tabs
+            Row(
               children: [
-                _stat('WIND', _windFor(w)),
-                _stat('ALTIMETER', _altimFor(w)),
-                _stat('VIS', _visFor(w)),
-                _stat('CEILING', _ceilingFor(w)),
-                _stat('RWY', w.runway!),
-                _stat('FREQ', w.freq!),
+                _tabButton('ROUTE', _SheetTab.route),
+                const SizedBox(width: 6),
+                _tabButton('NAVLOG', _SheetTab.navlog),
+                const SizedBox(width: 6),
+                _tabButton('AIRPORT', _SheetTab.airport),
               ],
             ),
-          ] else ...[
-            const SizedBox(height: 8),
-            _stat('FREQUENCY', w.freq!),
+            const Divider(height: 14),
+            Flexible(
+              child: SingleChildScrollView(
+                child: _activeTab == _SheetTab.route
+                    ? _buildRouteTab()
+                    : _activeTab == _SheetTab.navlog
+                        ? _buildNavLogTab()
+                        : _buildAirportTab(),
+              ),
+            ),
           ],
+        ],
+      ),
+    );
+  }
+
+  Widget _tabButton(String label, _SheetTab tab) {
+    final active = _activeTab == tab;
+    return Expanded(
+      child: InkWell(
+        onTap: () => setState(() => _activeTab = tab),
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          height: 36,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: active ? const Color(0xFF00E5FF).withOpacity(0.18) : const Color(0xFF1A2633),
+            border: Border.all(color: active ? const Color(0xFF00E5FF) : Colors.transparent),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.bold,
+              color: active ? const Color(0xFF00E5FF) : Colors.white70,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRouteTab() {
+    if (_route.isEmpty) {
+      return Column(
+        children: [
+          const SizedBox(height: 8),
+          const Text('No route yet. Search an airport above or tap the map.',
+              style: TextStyle(color: Colors.white70, fontSize: 13)),
           const SizedBox(height: 10),
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton(
-              onPressed: () => setState(() {
-                _route.add(w);
-                _selected = null;
-              }),
-              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFFF2EE6), foregroundColor: Colors.white),
-              child: Text('+ ADD ${w.id} TO ROUTE', style: const TextStyle(fontWeight: FontWeight.bold)),
+          ElevatedButton.icon(
+            onPressed: _loadSampleRoute,
+            icon: const Icon(Icons.route, size: 16),
+            label: const Text('TRY A SAMPLE ROUTE (KHBI → KILM → KFFA)'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFFF2EE6),
+              foregroundColor: Colors.white,
             ),
           ),
         ],
-      ),
+      );
+    }
+
+    return Column(
+      children: [
+        for (int i = 0; i < _route.length; i++)
+          ListTile(
+            dense: true,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+            leading: _catPill(_route[i]),
+            title: Text('${_route[i].id} — ${_route[i].name}',
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+            subtitle: Text(_route[i].city, style: const TextStyle(fontSize: 11)),
+            trailing: IconButton(
+              tooltip: 'Remove ${_route[i].id}',
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+              icon: const Icon(Icons.close, size: 18),
+              onPressed: () => _removeAtWithUndo(i),
+            ),
+            onTap: () => setState(() {
+              _selected = _route[i];
+              _activeTab = _SheetTab.airport;
+            }),
+          ),
+        const SizedBox(height: 4),
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton.icon(
+            onPressed: () => setState(() => _route.clear()),
+            icon: const Icon(Icons.delete_outline, size: 16),
+            label: const Text('Clear Route'),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildNavLogTab() {
+    final valid = _validPerf;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: TextFormField(
+                initialValue: _ktas?.toStringAsFixed(0) ?? '',
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(
+                  labelText: 'KTAS',
+                  isDense: true,
+                  border: OutlineInputBorder(),
+                ),
+                onChanged: (v) {
+                  final parsed = double.tryParse(v);
+                  setState(() => _ktas = (parsed != null && parsed.isFinite && parsed > 0) ? parsed : null);
+                },
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: TextFormField(
+                initialValue: _gph?.toStringAsFixed(1) ?? '',
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(
+                  labelText: 'GPH',
+                  isDense: true,
+                  border: OutlineInputBorder(),
+                ),
+                onChanged: (v) {
+                  final parsed = double.tryParse(v);
+                  setState(() => _gph = (parsed != null && parsed.isFinite && parsed > 0) ? parsed : null);
+                },
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Text(
+          valid
+              ? 'ASSUMPTIONS: True course (°T) • Still-air estimates at ${_ktas!.toStringAsFixed(0)} KTAS, ${_gph!.toStringAsFixed(1)} GPH'
+              : 'Enter valid finite numbers > 0 for KTAS and GPH to calculate ETE/fuel.',
+          style: TextStyle(
+            fontSize: 10.5,
+            color: valid ? Colors.white60 : Colors.amberAccent,
+          ),
+        ),
+        const SizedBox(height: 8),
+        if (_route.length < 2)
+          const Text('Add at least two waypoints to generate a navlog.',
+              style: TextStyle(color: Colors.white54, fontSize: 12))
+        else
+          for (int i = 0; i < _route.length - 1; i++)
+            Builder(builder: (_) {
+              final a = _route[i];
+              final b = _route[i + 1];
+              final d = distNm(a.pos, b.pos);
+              final tc = trueCourse(a.pos, b.pos);
+              final h = valid ? d / _ktas! : null;
+              final f = h != null ? h * _gph! : null;
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  children: [
+                    Text(a.id, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5)),
+                    const SizedBox(width: 3),
+                    _catPill(a),
+                    const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 3),
+                      child: Icon(Icons.arrow_forward, size: 11, color: Color(0xFFFF2EE6)),
+                    ),
+                    Text(b.id, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5)),
+                    const SizedBox(width: 3),
+                    _catPill(b),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child: Text(
+                          '${tc.toString().padLeft(3, '0')}°T ${d.toStringAsFixed(1)}NM ${h != null ? _formatEte(h) : '—'} ${f != null ? '${f.toStringAsFixed(1)}g' : '—'}',
+                          style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
+      ],
+    );
+  }
+
+  Widget _buildAirportTab() {
+    final w = _selected;
+    if (w == null) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 12),
+        child: Text('Tap any airport or VOR on the map to inspect details.',
+            style: TextStyle(color: Colors.white54)),
+      );
+    }
+    final wx = _weatherFor(w);
+    final freshness = wx.freshness;
+    final fc = _freshnessColor(freshness);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Text(w.id, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
+            const SizedBox(width: 8),
+            _catPill(w),
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: fc.withOpacity(0.15),
+                border: Border.all(color: fc),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Text(
+                w.isVor
+                    ? 'NAVAID'
+                    : '${_freshnessText(freshness)} • ${wx.obsLabel}',
+                style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: fc),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 2),
+        Text('${w.name} • ${w.city}', style: const TextStyle(color: Colors.white70, fontSize: 12.5)),
+        if (!w.isVor) ...[
+          const SizedBox(height: 8),
+          if (wx.rawOb != null)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: const Color(0xFF070B0E),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                wx.rawOb!,
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 11, color: Color(0xFFFCD34D)),
+              ),
+            )
+          else
+            Text(
+              _lastWxError != null
+                  ? 'Weather unavailable ($_lastWxError)'
+                  : 'No METAR report available for ${w.weatherId}.',
+              style: const TextStyle(color: Colors.white54, fontSize: 12),
+            ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 16,
+            runSpacing: 6,
+            children: [
+              _stat('STATION', wx.stationId),
+              _stat('WIND', wx.wind ?? 'N/A'),
+              _stat('ALTIMETER', wx.altimeter ?? 'N/A'),
+              _stat('VIS', wx.visibility ?? 'N/A'),
+              _stat('CEILING', wx.ceiling ?? 'N/A'),
+              _stat('RWY', w.runway ?? 'N/A'),
+              _stat('FREQ', w.freq ?? 'N/A'),
+            ],
+          ),
+        ] else ...[
+          const SizedBox(height: 8),
+          _stat('FREQUENCY', w.freq ?? 'N/A'),
+        ],
+        const SizedBox(height: 10),
+        SizedBox(
+          width: double.infinity,
+          child: ElevatedButton(
+            onPressed: () {
+              setState(() {
+                _route.add(w);
+                _activeTab = _SheetTab.route;
+              });
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFFF2EE6),
+              foregroundColor: Colors.white,
+            ),
+            child: Text('+ ADD ${w.id} TO ROUTE', style: const TextStyle(fontWeight: FontWeight.bold)),
+          ),
+        ),
+      ],
     );
   }
 
@@ -999,120 +1282,6 @@ class _MapScreenState extends State<MapScreen> {
           Text(val, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
         ],
       );
-
-  Widget _buildNavLog(double totalNm, double totalHours, double totalFuel) {
-    final isLive = _lastWxFetch != null;
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: const Color(0xF50E161E),
-        border: Border.all(color: Colors.white12),
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          GestureDetector(
-            onTap: () => setState(() => _navLogExpanded = !_navLogExpanded),
-            child: Row(
-              children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Text(
-                      'NAVLOG',
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w900, color: Color(0xFF00E5FF)),
-                    ),
-                    Text(
-                      _wxTimestampLabel(),
-                      style: TextStyle(
-                        fontSize: 9,
-                        fontWeight: FontWeight.bold,
-                        color: isLive ? Colors.greenAccent : Colors.amberAccent,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(width: 14),
-                _stat('DIST', '${totalNm.toStringAsFixed(1)} NM'),
-                const SizedBox(width: 14),
-                _stat('ETE', _formatEte(totalHours)),
-                const SizedBox(width: 14),
-                _stat('FUEL', '${totalFuel.toStringAsFixed(1)} gal'),
-                const Spacer(),
-                Icon(_navLogExpanded ? Icons.keyboard_arrow_down : Icons.keyboard_arrow_up),
-              ],
-            ),
-          ),
-          if (_navLogExpanded) ...[
-            const Divider(height: 16),
-            Row(
-              children: [
-                Expanded(
-                  child: TextFormField(
-                    initialValue: _ktas.toStringAsFixed(0),
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(labelText: 'KTAS', isDense: true, border: OutlineInputBorder()),
-                    onChanged: (v) => setState(() => _ktas = double.tryParse(v) ?? _ktas),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: TextFormField(
-                    initialValue: _gph.toStringAsFixed(1),
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(labelText: 'GPH', isDense: true, border: OutlineInputBorder()),
-                    onChanged: (v) => setState(() => _gph = double.tryParse(v) ?? _gph),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            for (int i = 0; i < _route.length - 1; i++) ...[
-              Builder(builder: (_) {
-                final a = _route[i];
-                final b = _route[i + 1];
-                final d = distNm(a.pos, b.pos);
-                final tc = trueCourse(a.pos, b.pos);
-                final nav = _windCorrectedLeg(a, tc);
-                final h = nav.gs > 0 ? d / nav.gs : 0.0;
-                final hdgLabel = '${nav.mh.toString().padLeft(3, '0')}°M';
-                return Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: Row(
-                    children: [
-                      Text(a.id, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5)),
-                      const SizedBox(width: 3),
-                      _catPill(a),
-                      const Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 3),
-                        child: Icon(Icons.arrow_forward, size: 11, color: Color(0xFFFF2EE6)),
-                      ),
-                      Text(b.id, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5)),
-                      const SizedBox(width: 3),
-                      _catPill(b),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: Alignment.centerRight,
-                          child: Text(
-                            '$hdgLabel ${d.toStringAsFixed(1)}NM ${_formatEte(h)} ${(h * _gph).toStringAsFixed(1)}g',
-                            style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                );
-              }),
-            ],
-          ],
-        ],
-      ),
-    );
-  }
 
   void _showLayerSheet() {
     showModalBottomSheet(
@@ -1126,8 +1295,8 @@ class _MapScreenState extends State<MapScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text('BASEMAP', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white54)),
-              const SizedBox(height: 8),
-              for (final entry in [('dark', 'Dark Vector'), ('street', 'Street'), ('sat', 'Satellite')])
+              const SizedBox(height: 6),
+              for (final entry in [('street', 'Street (OpenStreetMap)'), ('sat', 'Satellite (Esri)')])
                 ListTile(
                   title: Text(entry.$2),
                   trailing: _basemap == entry.$1 ? const Icon(Icons.check, color: Color(0xFF00E5FF)) : null,
@@ -1136,6 +1305,16 @@ class _MapScreenState extends State<MapScreen> {
                     Navigator.pop(context);
                   },
                 ),
+              const Divider(),
+              SwitchListTile(
+                title: const Text('Demo Weather Mode'),
+                subtitle: const Text('Show clearly labeled sample METARs when offline'),
+                value: _demoMode,
+                onChanged: (v) {
+                  setState(() => _demoMode = v);
+                  Navigator.pop(context);
+                },
+              ),
             ],
           ),
         ),
