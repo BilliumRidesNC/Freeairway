@@ -758,20 +758,26 @@ class _MapScreenState extends State<MapScreen> {
                   padding: const EdgeInsets.symmetric(vertical: 4),
                   child: Row(
                     children: [
-                      Text(a.id, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                      const SizedBox(width: 4),
+                      Text(a.id, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5)),
+                      const SizedBox(width: 3),
                       _catPill(a),
                       const Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 4),
-                        child: Icon(Icons.arrow_forward, size: 12, color: Color(0xFFFF2EE6)),
+                        padding: EdgeInsets.symmetric(horizontal: 3),
+                        child: Icon(Icons.arrow_forward, size: 11, color: Color(0xFFFF2EE6)),
                       ),
-                      Text(b.id, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                      const SizedBox(width: 4),
+                      Text(b.id, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5)),
+                      const SizedBox(width: 3),
                       _catPill(b),
-                      const Spacer(),
-                      Text(
-                        '${tc.toString().padLeft(3, '0')}°  ${d.toStringAsFixed(1)} NM  ${_formatEte(h)}  ${(h * _gph).toStringAsFixed(1)}g',
-                        style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerRight,
+                          child: Text(
+                            '${tc.toString().padLeft(3, '0')}° ${d.toStringAsFixed(1)}NM ${_formatEte(h)} ${(h * _gph).toStringAsFixed(1)}g',
+                            style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
+                          ),
+                        ),
                       ),
                     ],
                   ),
