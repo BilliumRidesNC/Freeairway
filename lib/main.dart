@@ -898,6 +898,37 @@ class _MapScreenState extends State<MapScreen> {
       if (mounted) setState(() => _loadingWx = false);
     }
   }
+  Color _catColor(Waypoint w, StationWeather wx) {
+    if (w.isVor) return const Color(0xFF00E5FF);
+    if (wx.freshness == WxFreshness.unavailable) return Colors.grey;
+    if (wx.freshness == WxFreshness.stale) return Colors.amberAccent;
+    switch (wx.fltCat) {
+      case 'VFR':
+        return Colors.greenAccent;
+      case 'MVFR':
+        return Colors.lightBlueAccent;
+      case 'IFR':
+        return Colors.redAccent;
+      case 'LIFR':
+        return Colors.purpleAccent;
+      default:
+        return Colors.grey;
+    }
+  }
+
+  String _freshnessText(WxFreshness f) {
+    switch (f) {
+      case WxFreshness.current:
+        return 'CURRENT';
+      case WxFreshness.stale:
+        return 'STALE';
+      case WxFreshness.demo:
+        return 'DEMO';
+      case WxFreshness.unavailable:
+        return 'UNAVAILABLE';
+    }
+  }
+
   Color _freshnessColor(WxFreshness f) {
     switch (f) {
       case WxFreshness.current:
