@@ -394,12 +394,18 @@ class _MapScreenState extends State<MapScreen> {
     super.dispose();
   }
 
-  // Hook ready for shared_preferences in Phase 3+
+  // Hook ready for shared_preferences in Phase 4
   Map<String, dynamic> _serializeState() => {
         'route': _route.map((w) => w.id).toList(),
         'ktas': _ktas,
         'gph': _gph,
       };
+
+  void _addWaypointSafely(Waypoint w) {
+    if (_route.isEmpty || _route.last.id != w.id) {
+      _route.add(w);
+    }
+  }
 
   StationWeather _weatherFor(Waypoint w) {
     if (_demoMode) {
@@ -447,7 +453,6 @@ class _MapScreenState extends State<MapScreen> {
     if (snap == null) return const [];
     final diffs = <DiffItem>[];
 
-    // Check fuel estimate shift
     if (snap.totalFuel != null && totalFuel != null) {
       final delta = totalFuel - snap.totalFuel!;
       if (delta.abs() >= 0.2) {
@@ -459,7 +464,6 @@ class _MapScreenState extends State<MapScreen> {
       }
     }
 
-    // Check per-station weather shifts
     for (final w in _route.where((w) => !w.isVor)) {
       final oldWx = snap.wxByStation[w.weatherId];
       if (oldWx == null) continue;
@@ -714,7 +718,7 @@ class _MapScreenState extends State<MapScreen> {
     final exact = kWaypoints.where((w) => w.id.toLowerCase() == q).toList();
     if (exact.isNotEmpty) {
       setState(() {
-        _route.add(exact.first);
+        _addWaypointSafely(exact.first);
         _selected = exact.first;
         _activeTab = _SheetTab.route;
       });
@@ -731,7 +735,7 @@ class _MapScreenState extends State<MapScreen> {
 
     if (matches.length == 1) {
       setState(() {
-        _route.add(matches.first);
+        _addWaypointSafely(matches.first);
         _selected = matches.first;
         _activeTab = _SheetTab.route;
       });
@@ -759,7 +763,7 @@ class _MapScreenState extends State<MapScreen> {
                     subtitle: Text(w.city),
                     onTap: () {
                       setState(() {
-                        _route.add(w);
+                        _addWaypointSafely(w);
                         _selected = w;
                         _activeTab = _SheetTab.route;
                       });
@@ -893,7 +897,7 @@ class _MapScreenState extends State<MapScreen> {
                       onTap: () {
                         if (_tapToAdd) {
                           setState(() {
-                            _route.add(w);
+                            _addWaypointSafely(w);
                             _activeTab = _SheetTab.route;
                           });
                         } else {
@@ -1003,7 +1007,6 @@ class _MapScreenState extends State<MapScreen> {
                     onSubmitted: _handleSearch,
                   ),
                 ),
-                // Fixed: right: 68 so banner never overlaps the floating button column
                 if (_tapToAdd)
                   Container(
                     margin: const EdgeInsets.fromLTRB(10, 4, 68, 0),
@@ -1022,10 +1025,10 @@ class _MapScreenState extends State<MapScreen> {
             ),
           ),
 
-          // Floating Right-Edge Map Controls (48 dp targets)
+          // Floating Right-Edge Map Controls (lowered to clear search bar)
           Positioned(
             right: 10,
-            top: MediaQuery.of(context).padding.top + (_showWarning ? 108 : 66),
+            top: MediaQuery.of(context).padding.top + (_showWarning ? 132 : 76),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -1534,7 +1537,7 @@ class _MapScreenState extends State<MapScreen> {
           child: ElevatedButton(
             onPressed: () {
               setState(() {
-                _route.add(w);
+                _addWaypointSafely(w);
                 _activeTab = _SheetTab.route;
               });
             },
