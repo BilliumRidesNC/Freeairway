@@ -762,6 +762,143 @@ class _MapScreenState extends State<MapScreen> {
 
   Future<void> _fetchLiveMetars() async {
     if (_loadingWx) return;
+
+    // Only query 4-letter ICAO station IDs (skips VORs & private strips like 7NC9/45NR)
+    final icaoPattern = RegExp(r'^[A-Z]{4}$');
+    final orderedIds = <String>{};
+
+    // Prioritize selected airport and active route waypoints first
+    if (_selected != null && !_selected!.isVor) {
+      final id = _selected!.weatherId.toUpperCase();
+      if (icaoPattern.hasMatch(id)) orderedIds.add(id);
+    }
+    for (final w in _route.where((w) => !w.isVor)) {
+      final id = w.weatherId.toUpperCase();
+      if (icaoPattern.hasMatch(id)) orderedIds.add(id);
+    }
+    for (final w in _activeWaypoints.where((w) => !w.isVor)) {
+      final id = w.weatherId.toUpperCase();
+      if (icaoPattern.hasMatch(id)) orderedIds.add(id);
+    }
+
+    if (orderedIds.isEmpty) return;
+
+    setState(() {
+      _loadingWx = true;
+      _lastWxError = null;
+    });
+
+    final allIds = orderedIds.toList();
+    final updated = Map<String, StationWeather>.from(_liveWx);
+    String? chunkError;
+    int successfulChunks = 0;
+
+    try {
+      // Batch in chunks of 50 to stay well under AviationWeather.gov URL / result caps
+      const chunkSize = 50;
+      for (var i = 0; i < allIds.length; i += chunkSize) {
+        final chunk = allIds.sublist(
+          i,
+          (i + chunkSize > allIds.length) ? allIds.length : i + chunkSize,
+        );
+        final url = Uri.parse(
+          'https://aviationweather.gov/api/data/metar?ids=${chunk.join(",")}&format=json',
+        );
+
+        final res = await http
+            .get(url, headers: {'User-Agent': 'FreeAirway/0.5-alpha'})
+            .timeout(const Duration(seconds: 10));
+
+        if (res.statusCode == 204) {
+          // Valid response, just no METARs reported for this chunk
+          successfulChunks++;
+          continue;
+        }
+        if (res.statusCode != 200) {
+          chunkError = 'HTTP ${res.statusCode}';
+          continue;
+        }
+
+        successfulChunks++;
+        final List data = jsonDecode(res.body);
+        for (final item in data) {
+          if (item is! Map) continue;
+          final icao = item['icaoId'] as String?;
+          if (icao == null) continue;
+
+          DateTime? obsTime;
+          final obsRaw = item['obsTime'];
+          if (obsRaw is num) {
+            obsTime = DateTime.fromMillisecondsSinceEpoch(
+              obsRaw.toInt() * 1000,
+              isUtc: true,
+            );
+          }
+
+          final dir = item['wdir'];
+          final spd = item['wspd'];
+          final gst = item['wgst'];
+          String? wind;
+          if (spd is num) {
+            final dLabel = dir == null ? 'VRB' : '$dir°';
+            wind = gst is num ? '$dLabel at ${spd}G$gst kt' : '$dLabel at $spd kt';
+          }
+
+          final hpa = item['altim'];
+          final altim = hpa is num ? '${(hpa * 0.02953).toStringAsFixed(2)} inHg' : null;
+
+          final visRaw = item['visib'];
+          final vis = visRaw != null ? '$visRaw SM' : null;
+
+          String? ceiling;
+          final clouds = item['clouds'];
+          if (clouds is List && clouds.isNotEmpty) {
+            for (final c in clouds) {
+              if (c is Map) {
+                final cover = c['cover'] as String?;
+                final base = c['base'];
+                if (cover == 'BKN' || cover == 'OVC' || cover == 'VV') {
+                  ceiling = base != null ? '$cover $base ft' : cover;
+                  break;
+                }
+              }
+            }
+            if (ceiling == null && clouds.first is Map) {
+              final first = clouds.first as Map;
+              final cover = first['cover'] ?? 'CLR';
+              final base = first['base'];
+              ceiling = base != null ? 'None ($cover $base)' : cover.toString();
+            }
+          }
+
+          updated[icao] = StationWeather(
+            stationId: icao,
+            fltCat: item['fltCat'] as String?,
+            rawOb: item['rawOb'] as String?,
+            wind: wind,
+            altimeter: altim,
+            visibility: vis,
+            ceiling: ceiling,
+            obsTime: obsTime,
+          );
+        }
+      }
+
+      if (mounted) {
+        setState(() {
+          _liveWx = updated;
+          _lastWxError = successfulChunks == 0 ? (chunkError ?? 'Unavailable') : null;
+        });
+      }
+    } on TimeoutException {
+      if (mounted) setState(() => _lastWxError = 'Request timed out');
+    } catch (_) {
+      if (mounted) setState(() => _lastWxError = 'Offline or unavailable');
+    } finally {
+      if (mounted) setState(() => _loadingWx = false);
+    }
+  }
+    if (_loadingWx) return;
     final ids = _activeWaypoints
         .where((w) => !w.isVor)
         .map((w) => w.weatherId)
