@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_map/flutter_map.dart';
 import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
@@ -58,6 +59,21 @@ class Waypoint {
   });
 
   String get weatherId => wxStationId ?? id;
+
+  factory Waypoint.fromJson(Map<String, dynamic> j) => Waypoint(
+        id: j['id'] as String,
+        wxStationId: j['wxStationId'] as String?,
+        name: j['name'] as String? ?? (j['id'] as String),
+        city: j['city'] as String? ?? '',
+        isVor: (j['isVor'] as bool?) ?? false,
+        pos: LatLng(
+          (j['lat'] as num).toDouble(),
+          (j['lon'] as num).toDouble(),
+        ),
+        runway: j['runway'] as String?,
+        freq: j['freq'] as String?,
+        elev: j['elev'] as String?,
+      );
 }
 
 enum WxFreshness { current, stale, unavailable, demo }
@@ -187,6 +203,34 @@ class DiffItem {
   });
 }
 
+class RegionPack {
+  final String state;
+  final String file;
+  final int count;
+  final int airports;
+  final int navaids;
+  final double sizeKb;
+
+  const RegionPack({
+    required this.state,
+    required this.file,
+    required this.count,
+    required this.airports,
+    required this.navaids,
+    required this.sizeKb,
+  });
+
+  factory RegionPack.fromJson(Map<String, dynamic> j) => RegionPack(
+        state: (j['state'] as String).toUpperCase(),
+        file: j['file'] as String,
+        count: (j['count'] as num?)?.toInt() ?? 0,
+        airports: (j['airports'] as num?)?.toInt() ?? 0,
+        navaids: (j['navaids'] as num?)?.toInt() ?? 0,
+        sizeKb: (j['sizeKb'] as num?)?.toDouble() ?? 0.0,
+      );
+}
+
+// Fallback NC alpha catalog (used automatically until assets/data/manifest.json is bundled)
 const List<Waypoint> kWaypoints = [
   // Piedmont / Triad / Triangle / Charlotte
   Waypoint(
@@ -418,6 +462,12 @@ class _MapScreenState extends State<MapScreen> {
   static const _kSnapKey = 'freeairway_snapshot_v1';
   static const _kKtasKey = 'freeairway_ktas_v1';
   static const _kGphKey = 'freeairway_gph_v1';
+  static const _kEnabledStatesKey = 'freeairway_enabled_states_v1';
+
+  String? _nasrCycle;
+  List<RegionPack> _availablePacks = [];
+  Set<String> _enabledStates = {'NC'};
+  List<Waypoint> _activeWaypoints = List<Waypoint>.from(kWaypoints);
 
   Map<String, StationWeather> _liveWx = {};
   bool _loadingWx = false;
@@ -443,7 +493,12 @@ class _MapScreenState extends State<MapScreen> {
   @override
   void initState() {
     super.initState();
-    _loadPersistedState();
+    _initApp();
+  }
+
+  Future<void> _initApp() async {
+    await _loadRegionManifest();
+    await _loadPersistedState();
     _fetchLiveMetars();
   }
 
@@ -451,6 +506,65 @@ class _MapScreenState extends State<MapScreen> {
   void dispose() {
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadRegionManifest() async {
+    try {
+      final raw = await rootBundle.loadString('assets/data/manifest.json');
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      final packs = (decoded['packs'] as List? ?? const [])
+          .map((e) => RegionPack.fromJson(e as Map<String, dynamic>))
+          .toList();
+      final savedStates = await _prefs.getStringList(_kEnabledStatesKey);
+
+      if (!mounted) return;
+      setState(() {
+        _nasrCycle = decoded['cycle'] as String?;
+        _availablePacks = packs;
+        if (savedStates != null && savedStates.isNotEmpty) {
+          _enabledStates = savedStates.map((s) => s.toUpperCase()).toSet();
+        } else if (packs.any((p) => p.state == 'NC')) {
+          _enabledStates = {'NC'};
+        } else if (packs.isNotEmpty) {
+          _enabledStates = {packs.first.state};
+        }
+      });
+      await _reloadActivePacks();
+    } catch (_) {
+      // No bundled manifest.json yet — keep built-in alpha NC catalog
+    }
+  }
+
+  Future<void> _reloadActivePacks({bool refreshWx = false}) async {
+    if (_availablePacks.isEmpty) return;
+    final loaded = <Waypoint>[];
+    for (final pack in _availablePacks) {
+      if (!_enabledStates.contains(pack.state)) continue;
+      try {
+        final raw = await rootBundle.loadString('assets/data/${pack.file}');
+        final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        final items = (decoded['waypoints'] as List? ?? const [])
+            .map((e) => Waypoint.fromJson(e as Map<String, dynamic>));
+        loaded.addAll(items);
+      } catch (_) {
+        // Skip unreadable pack cleanly
+      }
+    }
+    if (!mounted || loaded.isEmpty) return;
+    setState(() => _activeWaypoints = loaded);
+    if (refreshWx) _fetchLiveMetars();
+  }
+
+  Future<void> _toggleStatePack(String stateCode, bool enabled) async {
+    setState(() {
+      if (enabled) {
+        _enabledStates.add(stateCode);
+      } else if (_enabledStates.length > 1) {
+        _enabledStates.remove(stateCode);
+      }
+    });
+    await _prefs.setStringList(_kEnabledStatesKey, _enabledStates.toList());
+    await _reloadActivePacks(refreshWx: true);
   }
 
   Future<void> _loadPersistedState() async {
@@ -466,7 +580,7 @@ class _MapScreenState extends State<MapScreen> {
           ..clear()
           ..addAll(
             routeIds
-                .map((id) => kWaypoints.where((w) => w.id == id))
+                .map((id) => _activeWaypoints.where((w) => w.id == id))
                 .where((m) => m.isNotEmpty)
                 .map((m) => m.first),
           );
@@ -648,11 +762,13 @@ class _MapScreenState extends State<MapScreen> {
 
   Future<void> _fetchLiveMetars() async {
     if (_loadingWx) return;
-    final ids = kWaypoints
+    final ids = _activeWaypoints
         .where((w) => !w.isVor)
         .map((w) => w.weatherId)
         .toSet()
         .join(',');
+    if (ids.isEmpty) return;
+
     final url = Uri.parse(
       'https://aviationweather.gov/api/data/metar?ids=$ids&format=json',
     );
@@ -812,13 +928,16 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   void _loadSampleRoute() {
-    final khbi = kWaypoints.firstWhere((w) => w.id == 'KHBI');
-    final kilm = kWaypoints.firstWhere((w) => w.id == 'KILM');
-    final kffa = kWaypoints.firstWhere((w) => w.id == 'KFFA');
+    final matches = ['KHBI', 'KILM', 'KFFA']
+        .map((id) => _activeWaypoints.where((w) => w.id == id))
+        .where((m) => m.isNotEmpty)
+        .map((m) => m.first)
+        .toList();
+    if (matches.isEmpty) return;
     setState(() {
       _route
         ..clear()
-        ..addAll([khbi, kilm, kffa]);
+        ..addAll(matches);
       _highlightedLegIndex = null;
       _activeTab = _SheetTab.route;
     });
@@ -867,7 +986,7 @@ class _MapScreenState extends State<MapScreen> {
     final q = raw.trim().toLowerCase();
     if (q.isEmpty) return;
 
-    final exact = kWaypoints.where((w) => w.id.toLowerCase() == q).toList();
+    final exact = _activeWaypoints.where((w) => w.id.toLowerCase() == q).toList();
     if (exact.isNotEmpty) {
       setState(() {
         _selected = exact.first;
@@ -878,7 +997,7 @@ class _MapScreenState extends State<MapScreen> {
       return;
     }
 
-    final matches = kWaypoints
+    final matches = _activeWaypoints
         .where((w) =>
             w.id.toLowerCase().contains(q) ||
             w.city.toLowerCase().contains(q) ||
@@ -1002,8 +1121,8 @@ class _MapScreenState extends State<MapScreen> {
     final diffs = _computeDiffs(totalNm, totalFuel);
 
     final showAllLabels = _zoom >= 8.0;
-    final nonRouteWaypoints = kWaypoints.where((w) => !_route.any((r) => r.id == w.id)).toList();
-    final routeWaypoints = kWaypoints.where((w) => _route.any((r) => r.id == w.id)).toList();
+    final nonRouteWaypoints = _activeWaypoints.where((w) => !_route.any((r) => r.id == w.id)).toList();
+    final routeWaypoints = _activeWaypoints.where((w) => _route.any((r) => r.id == w.id)).toList();
     final orderedWaypoints = _routeOnly
         ? routeWaypoints
         : [...nonRouteWaypoints, ...routeWaypoints];
@@ -1213,7 +1332,7 @@ class _MapScreenState extends State<MapScreen> {
                 ),
                 _floatingControl(
                   icon: Icons.layers,
-                  tooltip: 'Layers & Weather Mode',
+                  tooltip: 'Layers, Regions & Weather Mode',
                   onPressed: _showLayerSheet,
                 ),
                 _floatingControl(
@@ -1543,6 +1662,7 @@ class _MapScreenState extends State<MapScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        const SizedBox(height: 6),
         Row(
           children: [
             Expanded(
@@ -1758,43 +1878,64 @@ class _MapScreenState extends State<MapScreen> {
       context: context,
       backgroundColor: const Color(0xFF101820),
       builder: (_) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('BASEMAP', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white54)),
-              const SizedBox(height: 6),
-              for (final entry in [('street', 'Street (OpenStreetMap)'), ('sat', 'Satellite (Esri)')])
-                ListTile(
-                  title: Text(entry.$2),
-                  trailing: _basemap == entry.$1 ? const Icon(Icons.check, color: Color(0xFF00E5FF)) : null,
-                  onTap: () {
-                    setState(() => _basemap = entry.$1);
+        child: SingleChildScrollView(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('BASEMAP', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white54)),
+                const SizedBox(height: 6),
+                for (final entry in [('street', 'Street (OpenStreetMap)'), ('sat', 'Satellite (Esri)')])
+                  ListTile(
+                    title: Text(entry.$2),
+                    trailing: _basemap == entry.$1 ? const Icon(Icons.check, color: Color(0xFF00E5FF)) : null,
+                    onTap: () {
+                      setState(() => _basemap = entry.$1);
+                      Navigator.pop(context);
+                    },
+                  ),
+                const Divider(),
+                SwitchListTile(
+                  title: const Text('Route-Only Map View'),
+                  subtitle: const Text('Hide unrelated airports and VORs'),
+                  value: _routeOnly,
+                  onChanged: (v) {
+                    setState(() => _routeOnly = v);
                     Navigator.pop(context);
                   },
                 ),
-              const Divider(),
-              SwitchListTile(
-                title: const Text('Route-Only Map View'),
-                subtitle: const Text('Hide unrelated airports and VORs'),
-                value: _routeOnly,
-                onChanged: (v) {
-                  setState(() => _routeOnly = v);
-                  Navigator.pop(context);
-                },
-              ),
-              SwitchListTile(
-                title: const Text('Demo Weather Mode'),
-                subtitle: const Text('Show clearly labeled sample METARs when offline'),
-                value: _demoMode,
-                onChanged: (v) {
-                  setState(() => _demoMode = v);
-                  Navigator.pop(context);
-                },
-              ),
-            ],
+                SwitchListTile(
+                  title: const Text('Demo Weather Mode'),
+                  subtitle: const Text('Show clearly labeled sample METARs when offline'),
+                  value: _demoMode,
+                  onChanged: (v) {
+                    setState(() => _demoMode = v);
+                    Navigator.pop(context);
+                  },
+                ),
+                if (_availablePacks.isNotEmpty) ...[
+                  const Divider(),
+                  Text(
+                    'DATABASES / REGIONS${_nasrCycle != null ? ' (FAA $_nasrCycle)' : ''}',
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white54),
+                  ),
+                  const SizedBox(height: 4),
+                  for (final pack in _availablePacks)
+                    SwitchListTile(
+                      dense: true,
+                      title: Text('${pack.state} (${pack.count} waypoints)'),
+                      subtitle: Text('${pack.airports} airports • ${pack.navaids} VORs • ${pack.sizeKb} KB'),
+                      value: _enabledStates.contains(pack.state),
+                      onChanged: (v) {
+                        _toggleStatePack(pack.state, v);
+                        Navigator.pop(context);
+                      },
+                    ),
+                ],
+              ],
+            ),
           ),
         ),
       ),
