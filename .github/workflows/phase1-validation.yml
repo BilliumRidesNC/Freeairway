@@ -1,0 +1,54 @@
+name: Phase 1 validation APK
+on:
+  push:
+    branches: ['phase1/alpha-validation']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test NASR importer
+        run: python -m unittest discover -s test -p 'test_nasr.py' -v
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Resolve dependencies and run Flutter regression tests
+        run: |
+          flutter --version
+          flutter pub get
+          flutter test test/route_restore_test.dart test/data_status_test.dart
+      - name: Check Dart analysis
+        run: flutter analyze --no-fatal-infos
+      - name: Initialize Android project
+        run: |
+          flutter create . --org com.billium
+          flutter pub get
+      - name: Restore existing debug signing key
+        env:
+          ANDROID_DEBUG_KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          test -n "$ANDROID_DEBUG_KEYSTORE_BASE64"
+          mkdir -p ~/.android
+          printf '%s' "$ANDROID_DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > ~/.android/debug.keystore
+          keytool -list -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey
+      - name: Build debug APK
+        run: flutter build apk --debug
+      - name: Upload validation APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: FreeAirway-Phase1-Validation-APK
+          path: build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error

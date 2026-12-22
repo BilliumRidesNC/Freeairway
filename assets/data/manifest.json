@@ -1,22 +1,22 @@
 {
-  "cycle": "2026-10-29",
-  "generatedAt": "2026-12-21T19:33:30.954709+00:00",
+  "cycle": "2026-11-26",
+  "generatedAt": "2026-12-22T01:13:14.660246+00:00",
   "packs": [
     {
       "state": "NC",
       "file": "packs/NC.json",
-      "count": 523,
-      "airports": 510,
+      "count": 524,
+      "airports": 511,
       "navaids": 13,
-      "sizeKb": 86.2
+      "sizeKb": 100.8
     },
     {
       "state": "SC",
       "file": "packs/SC.json",
-      "count": 219,
-      "airports": 208,
+      "count": 220,
+      "airports": 209,
       "navaids": 11,
-      "sizeKb": 36.2
+      "sizeKb": 42.8
     },
     {
       "state": "VA",
@@ -24,7 +24,7 @@
       "count": 409,
       "airports": 394,
       "navaids": 15,
-      "sizeKb": 67.8
+      "sizeKb": 78.0
     }
   ]
 }
