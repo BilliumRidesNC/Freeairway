@@ -69,3 +69,27 @@ SnackBar routeEditSnackBar({
     closeIconColor: Colors.white70,
   );
 }
+
+/// The geographic point is the center of the marker box and of its symbol.
+/// Keep the label above that point; showing/hiding it must never move the dot.
+class AnchoredWaypointMarker extends StatelessWidget {
+  const AnchoredWaypointMarker({super.key, required this.symbol, this.label});
+  final Widget symbol;
+  final Widget? label;
+
+  @override
+  Widget build(BuildContext context) => Stack(
+        fit: StackFit.expand,
+        children: [
+          if (label != null)
+            Positioned(
+              top: 0, left: 0, right: 0, height: 18,
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: FittedBox(fit: BoxFit.scaleDown, child: label!),
+              ),
+            ),
+          Center(child: symbol),
+        ],
+      );
+}

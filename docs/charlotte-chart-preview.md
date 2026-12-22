@@ -38,3 +38,23 @@ No operational validation, independent positional tolerance, full chart
 neatline/legend treatment, cycle update mechanism, IFR chart layer, or full
 coverage is claimed. Those are separate gates before any operational release.
 The branch build workflow is temporary and must be removed before merge.
+
+## Alignment follow-up
+
+Airport and navaid glyph centers use the geographic marker center even when
+labels are enabled. The regression widget test verifies both 12 and 14 pixel
+symbols with and without labels. This corrects the previous visible offset
+between the symbol and the route endpoint without modifying coordinates.
+
+A chart-enabled validation build now produces the **Charlotte-chart-ground-review**
+artifact: original source-raster and generated XYZ tile crops with crosshairs,
+plus a JSON coordinate report. Six airport coordinates (KHBI, KJQF, KSCR,
+KVUJ, KEXX, KRUQ) are compared to the separately published FAA effective
+26 November 2026 data on AirNav (source URLs in the report). Both data
+products ultimately originate from FAA; the comparison detects importer or
+rounding errors, not underlying survey errors. Four additional near-edge
+control crops check raster availability. Coordinate-to-tile position uses a
+direct Web Mercator XYZ formula independent of the tile generator. The
+source crop uses its original GDAL georeferencing. Visual comparison and
+physical-device marker testing remain necessary; no operational positional
+accuracy tolerance is asserted. The red crosshair is review annotation only.

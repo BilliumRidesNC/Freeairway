@@ -1221,6 +1221,7 @@ class _MapScreenState extends State<MapScreen> {
                     point: w.pos,
                     width: 68,
                     height: 52,
+                    alignment: Alignment.center,
                     child: GestureDetector(
                       onTap: () {
                         if (_tapToAdd) {
@@ -1237,13 +1238,9 @@ class _MapScreenState extends State<MapScreen> {
                       child: Semantics(
                         label: isStale ? '${w.id} ${w.name} ${_freshnessText(wx.freshness).toLowerCase()} weather' : '${w.id} ${w.name}',
                         button: true,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
-                            if (displayLabel)
-                              Container(
-                                margin: const EdgeInsets.only(bottom: 3),
+                        child: AnchoredWaypointMarker(
+                          label: displayLabel
+                              ? Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
                                 decoration: BoxDecoration(
                                   color: inRoute ? const Color(0xFFFF2EE6) : const Color(0xCC0A0F14),
@@ -1258,8 +1255,8 @@ class _MapScreenState extends State<MapScreen> {
                                     color: Colors.white,
                                   ),
                                 ),
-                              ),
-                            Container(
+                              ) : null,
+                          symbol: Container(
                               width: w.isVor ? 14 : 12,
                               height: w.isVor ? 14 : 12,
                               decoration: BoxDecoration(
@@ -1271,7 +1268,6 @@ class _MapScreenState extends State<MapScreen> {
                                 shape: w.isVor ? BoxShape.rectangle : BoxShape.circle,
                               ),
                             ),
-                          ],
                         ),
                       ),
                     ),

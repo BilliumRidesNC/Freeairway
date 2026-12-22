@@ -18,7 +18,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y gdal-bin
-          python scripts/build_charlotte_chart.py
+          /usr/bin/python3 scripts/build_charlotte_chart.py --review-dir chart-ground-review
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Charlotte-chart-ground-review
+          path: chart-ground-review/
+          if-no-files-found: error
       - name: Test NASR importer
         run: python -m unittest discover -s test -p 'test_nasr.py' -v
       - uses: actions/setup-java@v4

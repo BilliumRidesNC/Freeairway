@@ -29,7 +29,7 @@ def run(*args):
 def info(path):
     return json.loads(subprocess.check_output(["gdalinfo", "-json", str(path)]))
 
-def build(root, archive=None):
+def build(root, archive=None, review_dir=None):
     root = Path(root).resolve()
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)
@@ -97,10 +97,14 @@ def build(root, archive=None):
         pubspec.write_text(text + "\n    # GENERATED CHART TILE DIRECTORIES\n" +
                            "".join(f"    - {d}/\n" for d in folders))
         print(f"Built {len(paths)} chart tiles, {sum(p.stat().st_size for p in pngs):,} bytes; source SHA256 {digest}")
+        if review_dir:
+            from chart_ground_review import review
+            review(root, rgb, review_dir)
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", default=".")
     parser.add_argument("--archive", help="Local test archive; output is intentionally disabled in app")
+    parser.add_argument("--review-dir", help="Generate real-chart ground review PNGs and JSON")
     args = parser.parse_args()
-    build(args.root, args.archive)
+    build(args.root, args.archive, args.review_dir)
