@@ -7,6 +7,10 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'models/database_currency.dart';
+import 'models/station_weather.dart';
+import 'services/metar_service.dart';
+import 'widgets/map_overlays.dart';
 
 void main() => runApp(const FreeAirwayApp());
 
@@ -76,72 +80,22 @@ class Waypoint {
       );
 }
 
-enum WxFreshness { current, stale, unavailable, demo }
-
-class StationWeather {
-  final String stationId;
-  final String? fltCat;
-  final String? rawOb;
-  final String? wind;
-  final String? altimeter;
-  final String? visibility;
-  final String? ceiling;
-  final DateTime? obsTime;
-  final bool isDemo;
-
-  const StationWeather({
-    required this.stationId,
-    this.fltCat,
-    this.rawOb,
-    this.wind,
-    this.altimeter,
-    this.visibility,
-    this.ceiling,
-    this.obsTime,
-    this.isDemo = false,
-  });
-
-  WxFreshness get freshness {
-    if (isDemo) return WxFreshness.demo;
-    if (obsTime == null) return WxFreshness.unavailable;
-    final age = DateTime.now().toUtc().difference(obsTime!);
-    // Allow small clock-skew buffer (-5 min); reject far-future or >90m old
-    if (age.inMinutes >= -5 && age.inMinutes <= 90) {
-      return WxFreshness.current;
-    }
-    return WxFreshness.stale;
+/// Restores every saved waypoint in its original order, or fails without
+/// returning a shortened route. The catalog may include disabled regions.
+List<Waypoint> restoreRoute(List<String> ids, Iterable<Waypoint> catalog) {
+  final byId = <String, List<Waypoint>>{};
+  for (final waypoint in catalog) {
+    byId.putIfAbsent(waypoint.id, () => []).add(waypoint);
   }
-
-  String get obsLabel {
-    if (obsTime == null) return 'NO TIME';
-    final hh = obsTime!.hour.toString().padLeft(2, '0');
-    final mm = obsTime!.minute.toString().padLeft(2, '0');
-    return '${hh}${mm}Z';
+  final missing = ids.toSet().where((id) => !byId.containsKey(id)).toList();
+  final ambiguous = ids.toSet().where((id) => (byId[id]?.length ?? 0) > 1).toList();
+  if (missing.isNotEmpty || ambiguous.isNotEmpty) {
+    throw FormatException([
+      if (missing.isNotEmpty) 'Missing: ${missing.join(', ')}',
+      if (ambiguous.isNotEmpty) 'Ambiguous: ${ambiguous.join(', ')}',
+    ].join('; '));
   }
-
-  Map<String, dynamic> toJson() => {
-        'stationId': stationId,
-        'fltCat': fltCat,
-        'rawOb': rawOb,
-        'wind': wind,
-        'altimeter': altimeter,
-        'visibility': visibility,
-        'ceiling': ceiling,
-        'obsTime': obsTime?.toUtc().toIso8601String(),
-        'isDemo': isDemo,
-      };
-
-  factory StationWeather.fromJson(Map<String, dynamic> j) => StationWeather(
-        stationId: j['stationId'] as String,
-        fltCat: j['fltCat'] as String?,
-        rawOb: j['rawOb'] as String?,
-        wind: j['wind'] as String?,
-        altimeter: j['altimeter'] as String?,
-        visibility: j['visibility'] as String?,
-        ceiling: j['ceiling'] as String?,
-        obsTime: j['obsTime'] != null ? DateTime.tryParse(j['obsTime'] as String)?.toUtc() : null,
-        isDemo: (j['isDemo'] as bool?) ?? false,
-      );
+  return ids.map((id) => byId[id]!.single).toList();
 }
 
 class RouteSnapshot {
@@ -464,7 +418,17 @@ class _MapScreenState extends State<MapScreen> {
   static const _kGphKey = 'freeairway_gph_v1';
   static const _kEnabledStatesKey = 'freeairway_enabled_states_v1';
 
+  bool _initializing = true;
+  String? _routeRestoreError;
+  bool _saveFailed = false;
+  Future<void> _saveQueue = Future<void>.value();
+
   String? _nasrCycle;
+  String? _databaseLoadIssue;
+  bool _databaseLoading = true;
+  int _packLoadGeneration = 0;
+  Timer? _statusTimer;
+  bool _pendingWxRefresh = false;
   List<RegionPack> _availablePacks = [];
   Set<String> _enabledStates = {'NC'};
   List<Waypoint> _activeWaypoints = List<Waypoint>.from(kWaypoints);
@@ -493,17 +457,32 @@ class _MapScreenState extends State<MapScreen> {
   @override
   void initState() {
     super.initState();
+    _statusTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      // Re-evaluate age and cycle status without performing network requests.
+      if (mounted) setState(() {});
+    });
     _initApp();
   }
 
   Future<void> _initApp() async {
-    await _loadRegionManifest();
-    await _loadPersistedState();
-    _fetchLiveMetars();
+    try {
+      await _loadRegionManifest();
+      await _loadPersistedState();
+    } catch (_) {
+      if (mounted) {
+        setState(() => _routeRestoreError = 'Saved state could not be read.');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _initializing = false);
+        _fetchLiveMetars();
+      }
+    }
   }
 
   @override
   void dispose() {
+    _statusTimer?.cancel();
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -531,28 +510,71 @@ class _MapScreenState extends State<MapScreen> {
       });
       await _reloadActivePacks();
     } catch (_) {
-      // No bundled manifest.json yet — keep built-in alpha NC catalog
+      if (mounted) {
+        setState(() {
+          _databaseLoading = false;
+          _databaseLoadIssue = 'FAA manifest unavailable — alpha fallback';
+        });
+      }
     }
   }
 
+  Future<List<Waypoint>> _readRegionPack(RegionPack pack) async {
+    final raw = await rootBundle.loadString('assets/data/${pack.file}');
+    final decoded = jsonDecode(raw) as Map<String, dynamic>;
+    if (decoded['cycle'] != _nasrCycle || decoded['state'] != pack.state ||
+        decoded['count'] != pack.count || pack.count <= 0) {
+      throw const FormatException('Regional pack metadata mismatch');
+    }
+    final items = (decoded['waypoints'] as List)
+        .map((e) => Waypoint.fromJson(e as Map<String, dynamic>)).toList();
+    final ids = items.map((w) => w.id).toSet();
+    if (items.length != pack.count || ids.length != items.length ||
+        items.any((w) => w.id.trim().isEmpty || !w.pos.latitude.isFinite ||
+            !w.pos.longitude.isFinite || w.pos.latitude.abs() > 90 ||
+            w.pos.longitude.abs() > 180)) {
+      throw const FormatException('Regional pack data mismatch');
+    }
+    return items;
+  }
+
   Future<void> _reloadActivePacks({bool refreshWx = false}) async {
-    if (_availablePacks.isEmpty) return;
+    if (!mounted) return;
+    final generation = ++_packLoadGeneration;
+    final enabled = Set<String>.from(_enabledStates);
+    setState(() => _databaseLoading = true);
     final loaded = <Waypoint>[];
+    final loadedIds = <String>{};
+    final failures = enabled.difference(_availablePacks.map((p) => p.state).toSet());
     for (final pack in _availablePacks) {
-      if (!_enabledStates.contains(pack.state)) continue;
+      if (!enabled.contains(pack.state)) continue;
       try {
-        final raw = await rootBundle.loadString('assets/data/${pack.file}');
-        final decoded = jsonDecode(raw) as Map<String, dynamic>;
-        final items = (decoded['waypoints'] as List? ?? const [])
-            .map((e) => Waypoint.fromJson(e as Map<String, dynamic>));
+        final items = await _readRegionPack(pack);
+        final ids = items.map((w) => w.id).toSet();
+        if (ids.any(loadedIds.contains)) {
+          throw const FormatException('Duplicate regional waypoint identifier');
+        }
         loaded.addAll(items);
+        loadedIds.addAll(ids);
       } catch (_) {
-        // Skip unreadable pack cleanly
+        failures.add(pack.state);
       }
     }
-    if (!mounted || loaded.isEmpty) return;
-    setState(() => _activeWaypoints = loaded);
-    if (refreshWx) _fetchLiveMetars();
+    if (!mounted || generation != _packLoadGeneration) return;
+    setState(() {
+      _databaseLoading = false;
+      _activeWaypoints = loaded.isEmpty ? List<Waypoint>.from(kWaypoints) : loaded;
+      _databaseLoadIssue = loaded.isEmpty
+          ? 'FAA packs unavailable — alpha fallback'
+          : failures.isNotEmpty ? 'FAA packs unavailable: ${failures.join(", ")}' : null;
+    });
+    if (refreshWx) {
+      if (_loadingWx) {
+        _pendingWxRefresh = true;
+      } else {
+        _fetchLiveMetars();
+      }
+    }
   }
 
   Future<void> _toggleStatePack(String stateCode, bool enabled) async {
@@ -567,24 +589,42 @@ class _MapScreenState extends State<MapScreen> {
     await _reloadActivePacks(refreshWx: true);
   }
 
+  /// The enabled region filter is for discovery, not route restoration.
+  Future<List<Waypoint>> _restoreCatalog() async {
+    if (_availablePacks.isEmpty) return kWaypoints;
+    final catalog = <Waypoint>[];
+    for (final pack in _availablePacks) {
+      try {
+        catalog.addAll(await _readRegionPack(pack));
+      } catch (_) {
+        // A waypoint from an unreadable pack must fail restoration rather
+        // than be silently replaced with legacy fallback coordinates.
+      }
+    }
+    return catalog;
+  }
+
   Future<void> _loadPersistedState() async {
     final routeIds = await _prefs.getStringList(_kRouteKey);
     final snapRaw = await _prefs.getString(_kSnapKey);
     final ktas = await _prefs.getDouble(_kKtasKey);
     final gph = await _prefs.getDouble(_kGphKey);
 
+    List<Waypoint> restored = [];
+    String? restoreError;
+    if (routeIds != null && routeIds.isNotEmpty) {
+      try {
+        restored = restoreRoute(routeIds, await _restoreCatalog());
+      } on FormatException catch (e) {
+        restoreError = e.message;
+      }
+    }
     if (!mounted) return;
     setState(() {
-      if (routeIds != null && routeIds.isNotEmpty) {
-        _route
-          ..clear()
-          ..addAll(
-            routeIds
-                .map((id) => _activeWaypoints.where((w) => w.id == id))
-                .where((m) => m.isNotEmpty)
-                .map((m) => m.first),
-          );
-      }
+      _routeRestoreError = restoreError;
+      _route
+        ..clear()
+        ..addAll(restored);
       if (snapRaw != null) {
         try {
           _snapshot = RouteSnapshot.fromJson(
@@ -599,41 +639,83 @@ class _MapScreenState extends State<MapScreen> {
     });
   }
 
-  Future<void> _persistState() async {
-    await _prefs.setStringList(_kRouteKey, _route.map((w) => w.id).toList());
-    if (_snapshot != null) {
-      await _prefs.setString(_kSnapKey, jsonEncode(_snapshot!.toJson()));
-    } else {
-      await _prefs.remove(_kSnapKey);
-    }
-    if (_ktas != null) {
-      await _prefs.setDouble(_kKtasKey, _ktas!);
-    }
-    if (_gph != null) {
-      await _prefs.setDouble(_kGphKey, _gph!);
-    }
+  Future<void> _persistState() {
+    // Capture values before queuing I/O. Rapid edits cannot overwrite a newer
+    // route with an earlier one, and a failed restore never overwrites storage.
+    final routeIds = _route.map((w) => w.id).toList();
+    final snapshot = _snapshot;
+    final ktas = _ktas;
+    final gph = _gph;
+    final canSaveRoute = _routeRestoreError == null;
+    _saveQueue = _saveQueue.then((_) async {
+      try {
+        if (canSaveRoute) {
+          await _prefs.setStringList(_kRouteKey, routeIds);
+          if (snapshot != null) {
+            await _prefs.setString(_kSnapKey, jsonEncode(snapshot.toJson()));
+          } else {
+            await _prefs.remove(_kSnapKey);
+          }
+        }
+        if (ktas != null) await _prefs.setDouble(_kKtasKey, ktas);
+        if (gph != null) await _prefs.setDouble(_kGphKey, gph);
+        if (mounted && _saveFailed) setState(() => _saveFailed = false);
+      } catch (_) {
+        if (mounted) setState(() => _saveFailed = true);
+      }
+    });
+    return _saveQueue;
+  }
+
+  bool _canEditRoute() {
+    if (_initializing) return false;
+    if (_routeRestoreError == null) return true;
+    setState(() {
+      _activeTab = _SheetTab.route;
+      _sheetExpanded = true;
+    });
+    return false;
+  }
+
+  Future<void> _discardUnrestoredRoute() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Discard saved route?'),
+        content: const Text('This removes the route and snapshot that could not be restored. This cannot be undone.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Discard')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() {
+      _routeRestoreError = null;
+      _route.clear();
+      _snapshot = null;
+      _highlightedLegIndex = null;
+    });
+    await _persistState();
   }
 
   void _addWaypointSafely(Waypoint w, {bool showSnack = false}) {
+    if (!_canEditRoute()) return;
     if (_route.isNotEmpty && _route.last.id == w.id) return;
     final insertIndex = _route.length;
     setState(() => _route.add(w));
     _persistState();
     if (showSnack && mounted) {
-      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).clearSnackBars();
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Added ${w.id} to route'),
-          action: SnackBarAction(
-            label: 'UNDO',
-            onPressed: () {
-              if (insertIndex < _route.length && _route[insertIndex].id == w.id) {
-                setState(() => _route.removeAt(insertIndex));
-                _persistState();
-              }
-            },
-          ),
-          duration: const Duration(seconds: 3),
+        routeEditSnackBar(
+          message: 'Added ${w.id} to route',
+          onUndo: () {
+            if (insertIndex < _route.length && _route[insertIndex].id == w.id) {
+              setState(() => _route.removeAt(insertIndex));
+              _persistState();
+            }
+          },
         ),
       );
     }
@@ -649,7 +731,7 @@ class _MapScreenState extends State<MapScreen> {
         altimeter: '30.12 inHg',
         visibility: '10 SM',
         ceiling: 'FEW 5,500 ft',
-        obsTime: DateTime.now().toUtc(),
+        obsTime: null, // Synthetic reports have no real observation time.
         isDemo: true,
       );
     }
@@ -691,7 +773,7 @@ class _MapScreenState extends State<MapScreen> {
 
   List<DiffItem> _computeDiffs(double totalNm, double? totalFuel) {
     final snap = _snapshot;
-    if (snap == null) return const [];
+    if (snap == null || _routeRestoreError != null) return const [];
     final diffs = <DiffItem>[];
 
     // 1. Compare route waypoint order directly (catches reversals & reorders)
@@ -735,7 +817,20 @@ class _MapScreenState extends State<MapScreen> {
       if (oldWx == null) continue;
       final newWx = _weatherFor(w);
 
-      if (oldWx.freshness != WxFreshness.unavailable &&
+      if (oldWx.isDemo != newWx.isDemo) {
+        diffs.add(DiffItem(
+          title: '${w.id} weather source changed',
+          detail: oldWx.isDemo ? 'Demo → live mode' : 'Live → demo mode',
+          isWarning: true,
+        ));
+      } else if (oldWx.freshnessAt(snap.savedAt) == WxFreshness.current &&
+          (newWx.freshness == WxFreshness.stale || newWx.freshness == WxFreshness.cached)) {
+        diffs.add(DiffItem(
+          title: '${w.id} weather no longer current',
+          detail: _freshnessText(newWx.freshness),
+          isWarning: true,
+        ));
+      } else if (oldWx.freshness != WxFreshness.unavailable &&
           newWx.freshness == WxFreshness.unavailable) {
         diffs.add(DiffItem(
           title: '${w.id} weather unavailable',
@@ -761,7 +856,7 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   Future<void> _fetchLiveMetars() async {
-    if (_loadingWx) return;
+    if (!mounted || _loadingWx) return;
 
     // Only query 4-letter ICAO station IDs (skips VORs & private strips like 7NC9/45NR)
     final icaoPattern = RegExp(r'^[A-Z]{4}$');
@@ -788,120 +883,37 @@ class _MapScreenState extends State<MapScreen> {
       _lastWxError = null;
     });
 
-    final allIds = orderedIds.toList();
-    final updated = Map<String, StationWeather>.from(_liveWx);
-    String? chunkError;
-    int successfulChunks = 0;
-
     try {
-      // Batch in chunks of 50 to stay well under AviationWeather.gov URL / result caps
-      const chunkSize = 50;
-      for (var i = 0; i < allIds.length; i += chunkSize) {
-        final chunk = allIds.sublist(
-          i,
-          (i + chunkSize > allIds.length) ? allIds.length : i + chunkSize,
-        );
-        final url = Uri.parse(
-          'https://aviationweather.gov/api/data/metar?ids=${chunk.join(",")}&format=json',
-        );
-
-        final res = await http
-            .get(url, headers: {'User-Agent': 'FreeAirway/0.5-alpha'})
-            .timeout(const Duration(seconds: 10));
-
-        if (res.statusCode == 204) {
-          // Valid response, just no METARs reported for this chunk
-          successfulChunks++;
-          continue;
-        }
-        if (res.statusCode != 200) {
-          chunkError = 'HTTP ${res.statusCode}';
-          continue;
-        }
-
-        successfulChunks++;
-        final List data = jsonDecode(res.body);
-        for (final item in data) {
-          if (item is! Map) continue;
-          final icao = item['icaoId'] as String?;
-          if (icao == null) continue;
-
-          DateTime? obsTime;
-          final obsRaw = item['obsTime'];
-          if (obsRaw is num) {
-            obsTime = DateTime.fromMillisecondsSinceEpoch(
-              obsRaw.toInt() * 1000,
-              isUtc: true,
-            );
-          }
-
-          final dir = item['wdir'];
-          final spd = item['wspd'];
-          final gst = item['wgst'];
-          String? wind;
-          if (spd is num) {
-            final dLabel = dir == null ? 'VRB' : '$dir°';
-            wind = gst is num ? '$dLabel at ${spd}G$gst kt' : '$dLabel at $spd kt';
-          }
-
-          final hpa = item['altim'];
-          final altim = hpa is num ? '${(hpa * 0.02953).toStringAsFixed(2)} inHg' : null;
-
-          final visRaw = item['visib'];
-          final vis = visRaw != null ? '$visRaw SM' : null;
-
-          String? ceiling;
-          final clouds = item['clouds'];
-          if (clouds is List && clouds.isNotEmpty) {
-            for (final c in clouds) {
-              if (c is Map) {
-                final cover = c['cover'] as String?;
-                final base = c['base'];
-                if (cover == 'BKN' || cover == 'OVC' || cover == 'VV') {
-                  ceiling = base != null ? '$cover $base ft' : cover;
-                  break;
-                }
-              }
-            }
-            if (ceiling == null && clouds.first is Map) {
-              final first = clouds.first as Map;
-              final cover = first['cover'] ?? 'CLR';
-              final base = first['base'];
-              ceiling = base != null ? 'None ($cover $base)' : cover.toString();
-            }
-          }
-
-          updated[icao] = StationWeather(
-            stationId: icao,
-            fltCat: item['fltCat'] as String?,
-            rawOb: item['rawOb'] as String?,
-            wind: wind,
-            altimeter: altim,
-            visibility: vis,
-            ceiling: ceiling,
-            obsTime: obsTime,
-          );
-        }
-      }
-
+      final result = await refreshMetars(
+        stationIds: orderedIds,
+        previous: _liveWx,
+        request: (url) => http.get(url, headers: {'User-Agent': 'FreeAirway/0.5-alpha'}),
+      );
       if (mounted) {
         setState(() {
-          _liveWx = updated;
-          _lastWxError = successfulChunks == 0 ? (chunkError ?? 'Unavailable') : null;
+          _liveWx = result.reports;
+          _lastWxError = result.failedBatches == 0 ? null
+              : '${result.failedBatches}/${result.totalBatches} batches failed';
         });
       }
-    } on TimeoutException {
-      if (mounted) setState(() => _lastWxError = 'Request timed out');
-    } catch (_) {
-      if (mounted) setState(() => _lastWxError = 'Offline or unavailable');
     } finally {
-      if (mounted) setState(() => _loadingWx = false);
+      if (mounted) {
+        setState(() => _loadingWx = false);
+        if (_pendingWxRefresh) {
+          _pendingWxRefresh = false;
+          _fetchLiveMetars();
+        }
+      }
     }
   }
+
   Color _catColor(Waypoint w, StationWeather wx) {
     if (w.isVor) return const Color(0xFF00E5FF);
     if (wx.freshness == WxFreshness.unavailable) return Colors.grey;
-    if (wx.freshness == WxFreshness.stale) return Colors.amberAccent;
+    if (wx.freshness == WxFreshness.demo) return Colors.cyanAccent;
+    if (wx.freshness == WxFreshness.stale || wx.freshness == WxFreshness.cached) {
+      return Colors.amberAccent;
+    }
     switch (wx.fltCat) {
       case 'VFR':
         return Colors.greenAccent;
@@ -920,6 +932,8 @@ class _MapScreenState extends State<MapScreen> {
     switch (f) {
       case WxFreshness.current:
         return 'CURRENT';
+      case WxFreshness.cached:
+        return 'CACHED';
       case WxFreshness.stale:
         return 'STALE';
       case WxFreshness.demo:
@@ -933,6 +947,7 @@ class _MapScreenState extends State<MapScreen> {
     switch (f) {
       case WxFreshness.current:
         return Colors.greenAccent;
+      case WxFreshness.cached:
       case WxFreshness.stale:
         return Colors.amberAccent;
       case WxFreshness.demo:
@@ -967,12 +982,18 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   void _loadSampleRoute() {
+    if (!_canEditRoute()) return;
     final matches = ['KHBI', 'KILM', 'KFFA']
         .map((id) => _activeWaypoints.where((w) => w.id == id))
         .where((m) => m.isNotEmpty)
         .map((m) => m.first)
         .toList();
-    if (matches.isEmpty) return;
+    if (matches.length != 3) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enable the North Carolina database to load the complete sample route.')),
+      );
+      return;
+    }
     setState(() {
       _route
         ..clear()
@@ -1002,20 +1023,17 @@ class _MapScreenState extends State<MapScreen> {
       _highlightedLegIndex = null;
     });
     _persistState();
-    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    ScaffoldMessenger.of(context).clearSnackBars();
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Removed ${removed.id}'),
-        action: SnackBarAction(
-          label: 'UNDO',
-          onPressed: () {
-            setState(() {
-              final target = index <= _route.length ? index : _route.length;
-              _route.insert(target, removed);
-            });
-            _persistState();
-          },
-        ),
+      routeEditSnackBar(
+        message: 'Removed ${removed.id}',
+        onUndo: () {
+          setState(() {
+            final target = index <= _route.length ? index : _route.length;
+            _route.insert(target, removed);
+          });
+          _persistState();
+        },
         duration: const Duration(seconds: 4),
       ),
     );
@@ -1155,13 +1173,15 @@ class _MapScreenState extends State<MapScreen> {
       totalNm += distNm(_route[i].pos, _route[i + 1].pos);
     }
     final validPerf = _validPerf;
-    final totalHours = validPerf ? totalNm / _ktas! : null;
+    final totalHours = validPerf && _route.length >= 2 && _routeRestoreError == null
+        ? totalNm / _ktas! : null;
     final totalFuel = totalHours != null ? totalHours * _gph! : null;
     final diffs = _computeDiffs(totalNm, totalFuel);
 
     final showAllLabels = _zoom >= 8.0;
     final nonRouteWaypoints = _activeWaypoints.where((w) => !_route.any((r) => r.id == w.id)).toList();
-    final routeWaypoints = _activeWaypoints.where((w) => _route.any((r) => r.id == w.id)).toList();
+    // Route markers must stay visible even when their region is disabled.
+    final routeWaypoints = <String, Waypoint>{for (final w in _route) w.id: w}.values.toList();
     final orderedWaypoints = _routeOnly
         ? routeWaypoints
         : [...nonRouteWaypoints, ...routeWaypoints];
@@ -1211,7 +1231,8 @@ class _MapScreenState extends State<MapScreen> {
                   final inRoute = _route.any((r) => r.id == w.id);
                   final wx = _weatherFor(w);
                   final c = _catColor(w, wx);
-                  final isStale = !w.isVor && wx.freshness == WxFreshness.stale;
+                  final isStale = !w.isVor &&
+                      (wx.freshness == WxFreshness.stale || wx.freshness == WxFreshness.cached);
                   final displayLabel = showAllLabels || inRoute;
                   return Marker(
                     point: w.pos,
@@ -1231,7 +1252,7 @@ class _MapScreenState extends State<MapScreen> {
                         }
                       },
                       child: Semantics(
-                        label: isStale ? '${w.id} ${w.name} stale weather' : '${w.id} ${w.name}',
+                        label: isStale ? '${w.id} ${w.name} ${_freshnessText(wx.freshness).toLowerCase()} weather' : '${w.id} ${w.name}',
                         button: true,
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
@@ -1277,14 +1298,10 @@ class _MapScreenState extends State<MapScreen> {
             ],
           ),
 
-          // Full-Width Top Search Bar
-          SafeArea(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (_showWarning)
-                  Container(
+          // Search and map controls share a layout so they cannot overlap.
+          MapHeaderLayout(
+            warning: _showWarning
+                ? Container(
                     margin: const EdgeInsets.fromLTRB(10, 6, 10, 4),
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                     decoration: BoxDecoration(
@@ -1311,31 +1328,31 @@ class _MapScreenState extends State<MapScreen> {
                         ),
                       ],
                     ),
-                  ),
-                Container(
-                  margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: const Color(0xEE0E161E),
-                    border: Border.all(color: Colors.white12),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: TextField(
-                    controller: _searchCtrl,
-                    textCapitalization: TextCapitalization.characters,
-                    decoration: const InputDecoration(
-                      hintText: 'Search airport or navaid',
-                      hintStyle: TextStyle(fontSize: 14, color: Colors.white54),
-                      prefixIcon: Icon(Icons.search, size: 22, color: Color(0xFF00E5FF)),
-                      border: InputBorder.none,
-                      isDense: true,
-                    ),
-                    onSubmitted: _handleSearch,
-                  ),
+                  ) : null,
+            search: Container(
+              margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: const Color(0xEE0E161E),
+                border: Border.all(color: Colors.white12),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: TextField(
+                controller: _searchCtrl,
+                textCapitalization: TextCapitalization.characters,
+                decoration: const InputDecoration(
+                  hintText: 'Search airport or navaid',
+                  hintStyle: TextStyle(fontSize: 14, color: Colors.white54),
+                  prefixIcon: Icon(Icons.search, size: 22, color: Color(0xFF00E5FF)),
+                  border: InputBorder.none,
+                  isDense: true,
                 ),
-                if (_tapToAdd)
-                  Container(
-                    margin: const EdgeInsets.fromLTRB(10, 4, 68, 0),
+                onSubmitted: _handleSearch,
+              ),
+            ),
+            tapHint: _tapToAdd
+                ? Container(
+                    margin: const EdgeInsets.fromLTRB(10, 0, 8, 0),
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                     decoration: BoxDecoration(
                       color: const Color(0xFFFF2EE6),
@@ -1346,16 +1363,8 @@ class _MapScreenState extends State<MapScreen> {
                       textAlign: TextAlign.center,
                       style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Colors.white),
                     ),
-                  ),
-              ],
-            ),
-          ),
-
-          // Floating Right-Edge Map Controls
-          Positioned(
-            right: 10,
-            top: MediaQuery.of(context).padding.top + (_showWarning ? 132 : 76),
-            child: Column(
+                  ) : null,
+            controls: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 _floatingControl(
@@ -1398,6 +1407,7 @@ class _MapScreenState extends State<MapScreen> {
               crossAxisAlignment: CrossAxisAlignment.end,
               mainAxisSize: MainAxisSize.min,
               children: [
+                _databaseStatusChip(),
                 Container(
                   margin: const EdgeInsets.only(bottom: 6),
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
@@ -1410,11 +1420,63 @@ class _MapScreenState extends State<MapScreen> {
                     style: const TextStyle(fontSize: 9.5, color: Colors.white70),
                   ),
                 ),
+                if (_routeRestoreError != null || _saveFailed)
+                  Material(
+                    color: const Color(0xFF473019),
+                    borderRadius: BorderRadius.circular(8),
+                    child: ListTile(
+                      dense: true,
+                      leading: const Icon(Icons.warning_amber, color: Colors.amberAccent),
+                      title: Text(_routeRestoreError != null
+                          ? 'Saved route could not be restored — tap to review'
+                          : 'Save failed — tap to retry'),
+                      onTap: () {
+                        if (_routeRestoreError != null) {
+                          _canEditRoute();
+                        } else {
+                          _persistState();
+                        }
+                      },
+                    ),
+                  ),
                 _buildUnifiedBottomSheet(totalNm, totalHours, totalFuel, diffs),
               ],
             ),
           ),
+          if (_initializing)
+            const Positioned.fill(
+              child: AbsorbPointer(
+                child: ColoredBox(
+                  color: Color(0xCC0A0F14),
+                  child: Center(child: CircularProgressIndicator()),
+                ),
+              ),
+            ),
         ],
+      ),
+    );
+  }
+
+  String get _databaseStatus {
+    if (_databaseLoading) return 'FAA database loading';
+    if (_databaseLoadIssue != null) return _databaseLoadIssue!;
+    return databaseCurrencyLabel(databaseCurrency(_nasrCycle, DateTime.now()));
+  }
+
+  Widget _databaseStatusChip() {
+    final inWindow = !_databaseLoading && _databaseLoadIssue == null &&
+        databaseCurrency(_nasrCycle, DateTime.now()) == DatabaseCurrency.withinCycle;
+    final color = inWindow ? Colors.white70 : Colors.amberAccent;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: const Color(0xEE0A0F14),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        '$_databaseStatus${_nasrCycle == null ? '' : ' • $_nasrCycle'}',
+        style: TextStyle(fontSize: 10.5, color: color, fontWeight: FontWeight.w600),
       ),
     );
   }
@@ -1422,12 +1484,10 @@ class _MapScreenState extends State<MapScreen> {
   Widget _catPill(Waypoint w) {
     final wx = _weatherFor(w);
     final c = _catColor(w, wx);
-    final isStale = !w.isVor && wx.freshness == WxFreshness.stale;
-    final label = w.isVor
-        ? 'VOR'
-        : isStale
-            ? '${wx.fltCat ?? 'N/A'} • STALE'
-            : (wx.fltCat ?? 'N/A');
+    final label = w.isVor ? 'VOR'
+        : wx.freshness == WxFreshness.current ? (wx.fltCat ?? 'N/A')
+        : wx.freshness == WxFreshness.unavailable ? 'N/A'
+        : _freshnessText(wx.freshness);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
       decoration: BoxDecoration(
@@ -1467,11 +1527,11 @@ class _MapScreenState extends State<MapScreen> {
               padding: const EdgeInsets.symmetric(vertical: 4),
               child: Row(
                 children: [
-                  _stat('DIST', '${totalNm.toStringAsFixed(1)} NM'),
+                  _stat('DIST', _routeRestoreError != null || _route.length < 2 ? '—' : '${totalNm.toStringAsFixed(1)} NM'),
                   const SizedBox(width: 14),
-                  _stat('ETE', totalHours != null ? _formatEte(totalHours) : '—'),
+                  _stat('ETE STILL', totalHours != null ? _formatEte(totalHours) : '—'),
                   const SizedBox(width: 14),
-                  _stat('FUEL', totalFuel != null ? '${totalFuel.toStringAsFixed(1)} gal' : '—'),
+                  _stat('FUEL EST.', totalFuel != null ? '${totalFuel.toStringAsFixed(1)} gal' : '—'),
                   const Spacer(),
                   if (diffs.isNotEmpty)
                     Container(
@@ -1515,7 +1575,7 @@ class _MapScreenState extends State<MapScreen> {
                 borderRadius: BorderRadius.circular(6),
               ),
               child: Text(
-                'WX refresh failed: $_lastWxError (showing cached data if available)',
+                'WX refresh: $_lastWxError; failed stations may show cached observations.',
                 style: const TextStyle(fontSize: 10, color: Colors.redAccent),
               ),
             ),
@@ -1575,6 +1635,17 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   Widget _buildRouteTab(double totalNm, double? totalFuel, List<DiffItem> diffs) {
+    if (_routeRestoreError != null) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text('Saved route not restored', style: TextStyle(color: Colors.amberAccent, fontWeight: FontWeight.bold)),
+          Text(_routeRestoreError!),
+          const Text('The original saved route is retained. Restore the missing database records or explicitly discard the route before starting a new one.'),
+          TextButton(onPressed: _discardUnrestoredRoute, child: const Text('Discard saved route…')),
+        ],
+      );
+    }
     if (_route.isEmpty) {
       return Column(
         children: [
@@ -1954,8 +2025,11 @@ class _MapScreenState extends State<MapScreen> {
                     Navigator.pop(context);
                   },
                 ),
+                const Divider(),
+                Text(_databaseStatus, style: const TextStyle(color: Colors.amberAccent)),
+                const Text('Based on the bundled cycle date only. Verify official FAA data before flight.',
+                    style: TextStyle(fontSize: 11, color: Colors.white70)),
                 if (_availablePacks.isNotEmpty) ...[
-                  const Divider(),
                   Text(
                     'DATABASES / REGIONS${_nasrCycle != null ? ' (FAA $_nasrCycle)' : ''}',
                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white54),
