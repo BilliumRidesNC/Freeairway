@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_map/flutter_map.dart';
@@ -8,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'models/database_currency.dart';
+import 'models/navigation.dart';
 import 'models/station_weather.dart';
 import 'services/metar_service.dart';
 import 'widgets/map_overlays.dart';
@@ -374,26 +374,6 @@ const List<Waypoint> kWaypoints = [
     pos: LatLng(36.3742, -76.8733), freq: 'N/A (verify NASR)',
   ),
 ];
-
-double distNm(LatLng a, LatLng b) {
-  const r = 3440.065; // Earth radius in NM
-  final dLat = (b.latitude - a.latitude) * math.pi / 180;
-  final dLon = (b.longitude - a.longitude) * math.pi / 180;
-  final lat1 = a.latitude * math.pi / 180;
-  final lat2 = b.latitude * math.pi / 180;
-  final h = math.pow(math.sin(dLat / 2), 2) +
-      math.cos(lat1) * math.cos(lat2) * math.pow(math.sin(dLon / 2), 2);
-  return 2 * r * math.asin(math.sqrt(h));
-}
-
-int trueCourse(LatLng a, LatLng b) {
-  final lat1 = a.latitude * math.pi / 180;
-  final lat2 = b.latitude * math.pi / 180;
-  final dLon = (b.longitude - a.longitude) * math.pi / 180;
-  final y = math.sin(dLon) * math.cos(lat2);
-  final x = math.cos(lat1) * math.sin(lat2) - math.sin(lat1) * math.cos(lat2) * math.cos(dLon);
-  return ((math.atan2(y, x) * 180 / math.pi) + 360).round() % 360;
-}
 
 // ============================================================================
 // UI
@@ -1127,16 +1107,6 @@ class _MapScreenState extends State<MapScreen> {
     }
   }
 
-  bool get _validPerf =>
-      _ktas != null && _ktas!.isFinite && _ktas! > 0 && _gph != null && _gph!.isFinite && _gph! > 0;
-
-  String _formatEte(double hours) {
-    final mins = (hours * 60).round();
-    final h = mins ~/ 60;
-    final m = mins % 60;
-    return '$h:${m.toString().padLeft(2, '0')}';
-  }
-
   Widget _floatingControl({
     required IconData icon,
     required String tooltip,
@@ -1172,10 +1142,10 @@ class _MapScreenState extends State<MapScreen> {
     for (int i = 0; i < _route.length - 1; i++) {
       totalNm += distNm(_route[i].pos, _route[i + 1].pos);
     }
-    final validPerf = _validPerf;
-    final totalHours = validPerf && _route.length >= 2 && _routeRestoreError == null
-        ? totalNm / _ktas! : null;
-    final totalFuel = totalHours != null ? totalHours * _gph! : null;
+    final estimate = _route.length >= 2 && _routeRestoreError == null
+        ? estimateStillAir(totalNm, _ktas, _gph) : null;
+    final totalHours = estimate?.hours;
+    final totalFuel = estimate?.cruiseFuelGal;
     final diffs = _computeDiffs(totalNm, totalFuel);
 
     final showAllLabels = _zoom >= 8.0;
@@ -1529,7 +1499,7 @@ class _MapScreenState extends State<MapScreen> {
                 children: [
                   _stat('DIST', _routeRestoreError != null || _route.length < 2 ? '—' : '${totalNm.toStringAsFixed(1)} NM'),
                   const SizedBox(width: 14),
-                  _stat('ETE STILL', totalHours != null ? _formatEte(totalHours) : '—'),
+                  _stat('ETE STILL', totalHours != null ? formatEte(totalHours) : '—'),
                   const SizedBox(width: 14),
                   _stat('FUEL EST.', totalFuel != null ? '${totalFuel.toStringAsFixed(1)} gal' : '—'),
                   const Spacer(),
@@ -1768,7 +1738,7 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   Widget _buildNavLogTab() {
-    final valid = _validPerf;
+    final valid = validPerformance(_ktas, _gph);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1777,7 +1747,7 @@ class _MapScreenState extends State<MapScreen> {
           children: [
             Expanded(
               child: TextFormField(
-                initialValue: _ktas?.toStringAsFixed(0) ?? '',
+                initialValue: _ktas?.toString() ?? '',
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 decoration: const InputDecoration(
                   labelText: 'KTAS',
@@ -1794,7 +1764,7 @@ class _MapScreenState extends State<MapScreen> {
             const SizedBox(width: 10),
             Expanded(
               child: TextFormField(
-                initialValue: _gph?.toStringAsFixed(1) ?? '',
+                initialValue: _gph?.toString() ?? '',
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 decoration: const InputDecoration(
                   labelText: 'GPH',
@@ -1813,7 +1783,7 @@ class _MapScreenState extends State<MapScreen> {
         const SizedBox(height: 6),
         Text(
           valid
-              ? 'ASSUMPTIONS: True course (°T) • Still-air estimates at ${_ktas!.toStringAsFixed(0)} KTAS, ${_gph!.toStringAsFixed(1)} GPH. Tap a leg to highlight.'
+              ? 'Initial true course (°T), spherical distance. Still-air cruise estimates only; no wind, magnetic correction, taxi, climb or reserves. Tap a leg to highlight.'
               : 'Enter valid finite numbers > 0 for KTAS and GPH to calculate ETE/fuel.',
           style: TextStyle(
             fontSize: 10.5,
@@ -1831,8 +1801,9 @@ class _MapScreenState extends State<MapScreen> {
               final b = _route[i + 1];
               final d = distNm(a.pos, b.pos);
               final tc = trueCourse(a.pos, b.pos);
-              final h = valid ? d / _ktas! : null;
-              final f = h != null ? h * _gph! : null;
+              final estimate = estimateStillAir(d, _ktas, _gph);
+              final h = estimate?.hours;
+              final f = estimate?.cruiseFuelGal;
               final selected = _highlightedLegIndex == i;
               return InkWell(
                 onTap: () => setState(() => _highlightedLegIndex = selected ? null : i),
@@ -1845,29 +1816,35 @@ class _MapScreenState extends State<MapScreen> {
                     border: Border.all(color: selected ? const Color(0xFF00E5FF) : Colors.transparent),
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: Row(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(a.id, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5)),
-                      const SizedBox(width: 3),
-                      _catPill(a),
-                      const Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 3),
-                        child: Icon(Icons.arrow_forward, size: 11, color: Color(0xFFFF2EE6)),
+                      Wrap(
+                        spacing: 5,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(a.id, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                          _catPill(a),
+                          const Icon(Icons.arrow_forward, size: 12, color: Color(0xFFFF2EE6)),
+                          Text(b.id, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                          _catPill(b),
+                        ],
                       ),
-                      Text(b.id, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5)),
-                      const SizedBox(width: 3),
-                      _catPill(b),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: Alignment.centerRight,
-                          child: Text(
-                            '${tc.toString().padLeft(3, '0')}°T ${d.toStringAsFixed(1)}NM ${h != null ? _formatEte(h) : '—'} ${f != null ? '${f.toStringAsFixed(1)}g' : '—'}',
-                            style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
-                          ),
-                        ),
+                      const SizedBox(height: 5),
+                      Wrap(
+                        spacing: 14,
+                        runSpacing: 5,
+                        children: [
+                          _stat('INIT COURSE', tc == null ? '—' : '${tc.toString().padLeft(3, '0')}°T'),
+                          _stat('DIST', '${d.toStringAsFixed(1)} NM'),
+                          _stat('ETE STILL', h == null ? '—' : formatEte(h)),
+                          _stat('CRUISE FUEL', f == null ? '—' : '${f.toStringAsFixed(1)} gal'),
+                        ],
                       ),
+                      if (valid && estimate == null)
+                        const Text('Estimate unavailable: check performance inputs.',
+                            style: TextStyle(color: Colors.amberAccent, fontSize: 10.5)),
                     ],
                   ),
                 ),
