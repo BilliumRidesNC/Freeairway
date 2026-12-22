@@ -8,6 +8,8 @@ import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'models/database_currency.dart';
+import 'models/airport_visibility.dart';
+import 'widgets/airport_visibility_controls.dart';
 import 'models/chart_pack.dart';
 import 'models/airspace_pack.dart';
 import 'models/route_airspace.dart';
@@ -51,6 +53,7 @@ class Waypoint {
   final String name;
   final String city;
   final bool isVor;
+  final AirportType airportType;
   final LatLng pos;
   final String? runway;
   final String? freq;
@@ -62,6 +65,7 @@ class Waypoint {
     required this.name,
     required this.city,
     required this.isVor,
+    this.airportType = AirportType.unknown,
     required this.pos,
     this.runway,
     this.freq,
@@ -76,6 +80,7 @@ class Waypoint {
         name: j['name'] as String? ?? (j['id'] as String),
         city: j['city'] as String? ?? '',
         isVor: (j['isVor'] as bool?) ?? false,
+        airportType: AirportType.parse(j['airportType']),
         pos: LatLng(
           (j['lat'] as num).toDouble(),
           (j['lon'] as num).toDouble(),
@@ -403,6 +408,10 @@ class _MapScreenState extends State<MapScreen> {
   static const _kKtasKey = 'freeairway_ktas_v1';
   static const _kGphKey = 'freeairway_gph_v1';
   static const _kEnabledStatesKey = 'freeairway_enabled_states_v1';
+  static const _kAirportVisibilityKey = 'freeairway_airport_visibility_v1';
+  AirportVisibility _airportVisibility = AirportVisibility.defaults();
+  Future<void> _visibilitySaveQueue = Future<void>.value();
+  bool _visibilitySaveFailed = false;
 
   bool _initializing = true;
   String? _routeRestoreError;
@@ -612,6 +621,11 @@ class _MapScreenState extends State<MapScreen> {
     final snapRaw = await _prefs.getString(_kSnapKey);
     final ktas = await _prefs.getDouble(_kKtasKey);
     final gph = await _prefs.getDouble(_kGphKey);
+    AirportVisibility visibility = AirportVisibility.defaults();
+    try {
+      final raw = await _prefs.getString(_kAirportVisibilityKey);
+      if (raw != null) visibility = AirportVisibility.fromJson(jsonDecode(raw));
+    } catch (_) { /* Malformed preferences must not affect saved routes. */ }
 
     List<Waypoint> restored = [];
     String? restoreError;
@@ -625,6 +639,7 @@ class _MapScreenState extends State<MapScreen> {
     if (!mounted) return;
     setState(() {
       _routeRestoreError = restoreError;
+      _airportVisibility = visibility;
       _route
         ..clear()
         ..addAll(restored);
@@ -639,6 +654,19 @@ class _MapScreenState extends State<MapScreen> {
       }
       if (ktas != null && ktas.isFinite && ktas > 0) _ktas = ktas;
       if (gph != null && gph.isFinite && gph > 0) _gph = gph;
+    });
+  }
+
+  void _setAirportVisibility(AirportVisibility value) {
+    setState(() => _airportVisibility = value);
+    final raw = jsonEncode(value.toJson());
+    _visibilitySaveQueue = _visibilitySaveQueue.then((_) async {
+      try {
+        await _prefs.setString(_kAirportVisibilityKey, raw);
+        if (mounted && _visibilitySaveFailed) setState(() => _visibilitySaveFailed = false);
+      } catch (_) {
+        if (mounted) setState(() => _visibilitySaveFailed = true);
+      }
     });
   }
 
@@ -1172,13 +1200,24 @@ class _MapScreenState extends State<MapScreen> {
     final totalFuel = estimate?.cruiseFuelGal;
     final diffs = _computeDiffs(totalNm, totalFuel);
 
-    final showAllLabels = _zoom >= 8.0;
-    final nonRouteWaypoints = _activeWaypoints.where((w) => !_route.any((r) => r.id == w.id)).toList();
-    // Route markers must stay visible even when their region is disabled.
-    final routeWaypoints = <String, Waypoint>{for (final w in _route) w.id: w}.values.toList();
-    final orderedWaypoints = _routeOnly
-        ? routeWaypoints
-        : [...nonRouteWaypoints, ...routeWaypoints];
+    final routeIds = _route.map((w) => w.id).toSet();
+    // Search and route restoration retain the unfiltered catalog.
+    final protectedWaypoints = <String, Waypoint>{
+      for (final w in _route) w.id: w,
+      if (_selected != null) _selected!.id: _selected!,
+    };
+    final orderedWaypoints = [
+      for (final w in _activeWaypoints)
+        if (!protectedWaypoints.containsKey(w.id) &&
+            _airportVisibility.shows(type: w.airportType, isVor: w.isVor,
+              protected: false, routeOnly: _routeOnly)) w,
+      ...protectedWaypoints.values,
+    ];
+    final labelIds = visibleLabelIds(
+      orderedWaypoints.map((w) => LabelCandidate(w.id, w.pos.latitude, w.pos.longitude,
+        protected: protectedWaypoints.containsKey(w.id),
+        priority: w.isVor ? 1 : w.airportType == AirportType.publicPaved ? 2 : 0)),
+      zoom: _zoom, smart: _airportVisibility.smartLabels);
 
     return Scaffold(
       body: Stack(
@@ -1255,16 +1294,16 @@ class _MapScreenState extends State<MapScreen> {
               ],
               MarkerLayer(
                 markers: orderedWaypoints.map((w) {
-                  final inRoute = _route.any((r) => r.id == w.id);
+                  final inRoute = routeIds.contains(w.id);
                   final wx = _weatherFor(w);
                   final c = _catColor(w, wx);
                   final isStale = !w.isVor &&
                       (wx.freshness == WxFreshness.stale || wx.freshness == WxFreshness.cached);
-                  final displayLabel = showAllLabels || inRoute;
+                  final displayLabel = labelIds.contains(w.id);
                   return Marker(
                     point: w.pos,
-                    width: 68,
-                    height: 52,
+                    width: displayLabel ? 68 : 28,
+                    height: displayLabel ? 52 : 28,
                     alignment: Alignment.center,
                     child: GestureDetector(
                       onTap: () {
@@ -1403,7 +1442,7 @@ class _MapScreenState extends State<MapScreen> {
                 ),
                 _floatingControl(
                   icon: Icons.layers,
-                  tooltip: 'Layers, Regions & Weather Mode',
+                  tooltip: 'Layers, Airport Filters, Regions & Weather Mode',
                   onPressed: _showLayerSheet,
                 ),
                 _floatingControl(
@@ -1430,35 +1469,10 @@ class _MapScreenState extends State<MapScreen> {
               crossAxisAlignment: CrossAxisAlignment.end,
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (_showAirspace && _airspacePack != null)
-                  Container(
-                    margin: const EdgeInsets.only(bottom: 4),
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(color: const Color(0xEE0A0F14), borderRadius: BorderRadius.circular(6)),
-                    child: Text(
-                      '${_airspacePack!.notice(DateTime.now().toUtc())}\n'
-                      '${_zoom < _airspaceMinZoom ? "Zoom in to display boundaries" : "B/C/D only • Tap inside outlines"}\n'
-                      'Outside regional coverage: incomplete\n'
-                      'Amber route: possible or unresolved preview overlap',
-                      style: const TextStyle(fontSize: 9.5, color: Colors.amberAccent),
-                    ),
-                  ),
-                _databaseStatusChip(),
-                Container(
-                  margin: const EdgeInsets.only(bottom: 6),
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: const Color(0xCC0A0F14),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    _basemap == 'sectional' && _chartPack != null
-                        ? _chartPack!.notice(DateTime.now().toUtc())
-                        : _basemap == 'sat' ? '© Esri World Imagery' : '© OpenStreetMap contributors',
-                    style: TextStyle(fontSize: 9.5,
-                        color: _basemap == 'sectional' ? Colors.amberAccent : Colors.white70),
-                  ),
-                ),
+                _mapNotices(),
+                if (_visibilitySaveFailed)
+                  TextButton(onPressed: () => _setAirportVisibility(_airportVisibility),
+                    child: const Text('Airport filter save failed — retry', style: TextStyle(color: Colors.amberAccent))),
                 if (_routeRestoreError != null || _saveFailed)
                   Material(
                     color: const Color(0xFF473019),
@@ -1502,20 +1516,33 @@ class _MapScreenState extends State<MapScreen> {
     return databaseCurrencyLabel(databaseCurrency(_nasrCycle, DateTime.now()));
   }
 
-  Widget _databaseStatusChip() {
+  Widget _mapNotices() {
+    final now = DateTime.now().toUtc();
     final inWindow = !_databaseLoading && _databaseLoadIssue == null &&
-        databaseCurrency(_nasrCycle, DateTime.now()) == DatabaseCurrency.withinCycle;
-    final color = inWindow ? Colors.white70 : Colors.amberAccent;
+        databaseCurrency(_nasrCycle, now) == DatabaseCurrency.withinCycle;
     return Container(
-      margin: const EdgeInsets.only(bottom: 4),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: const Color(0xEE0A0F14),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Text(
-        '$_databaseStatus${_nasrCycle == null ? '' : ' • $_nasrCycle'}',
-        style: TextStyle(fontSize: 10.5, color: color, fontWeight: FontWeight.w600),
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(color: const Color(0xEE0A0F14),
+        borderRadius: BorderRadius.circular(6)),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Text('$_databaseStatus${_nasrCycle == null ? '' : ' • $_nasrCycle'}',
+            style: TextStyle(fontSize: 10, color: inWindow ? Colors.white70 : Colors.amberAccent)),
+          Text(_basemap == 'sectional' && _chartPack != null
+              ? _chartPack!.notice(now)
+              : _basemap == 'sat' ? '© Esri World Imagery' : '© OpenStreetMap contributors',
+            style: TextStyle(fontSize: 9.5, color: _basemap == 'sectional' ? Colors.amberAccent : Colors.white70)),
+          if (_showAirspace && _airspacePack != null)
+            Text(
+              '${_airspacePack!.notice(now)}\n'
+              '${_zoom < _airspaceMinZoom ? "Zoom in to display boundaries" : "B/C/D only • Tap inside outlines"}\n'
+              'Outside regional coverage: incomplete\n'
+              'Amber route: possible or unresolved preview overlap',
+              style: const TextStyle(fontSize: 9.5, color: Colors.amberAccent)),
+        ],
       ),
     );
   }
@@ -2161,6 +2188,8 @@ class _MapScreenState extends State<MapScreen> {
         const SizedBox(height: 2),
         Text('${w.name} • ${w.city}', style: const TextStyle(color: Colors.white70, fontSize: 12.5)),
         if (!w.isVor) ...[
+          Text('Marker category: ${w.airportType.label} • Not runway suitability or access permission',
+            style: const TextStyle(fontSize: 11, color: Colors.white70)),
           const SizedBox(height: 8),
           if (wx.rawOb != null)
             Container(
@@ -2367,9 +2396,14 @@ class _MapScreenState extends State<MapScreen> {
                   }),
                 ),
                 const Divider(),
+                AirportVisibilityControls(
+                  initial: _airportVisibility,
+                  onChanged: _setAirportVisibility,
+                ),
+                const Divider(),
                 SwitchListTile(
                   title: const Text('Route-Only Map View'),
-                  subtitle: const Text('Hide unrelated airports and VORs'),
+                  subtitle: const Text('Hide all except route and selected waypoints'),
                   value: _routeOnly,
                   onChanged: (v) {
                     setState(() => _routeOnly = v);

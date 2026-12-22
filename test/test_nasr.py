@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from scripts.update_nasr import (
+    airport_display_type, load_runway_surfaces,
     airport_frequency, load_airports, load_airport_frequencies,
     load_longest_runways, read_cycle_csv, safe_float, safe_int,
 )
@@ -64,6 +65,34 @@ class NasrTests(unittest.TestCase):
         self.assertEqual(len(result["NC"]), 1)
         self.assertEqual(result["NC"][0]["runway"], "5,501 ft (physical max)")
         self.assertIsNone(result["NC"][0]["freq"])
+
+    def test_airport_display_classification(self):
+        base = dict(SITE_NO="12345", SITE_TYPE_CODE="A", FACILITY_USE_CODE="PU",
+                    OWNERSHIP_TYPE_CODE="PR")
+        key = ("12345", "A")
+        def classify(surfaces, **overrides):
+            return airport_display_type(dict(base, **overrides), {key: surfaces})
+        self.assertEqual(classify({"TURF", "ASPH"}), "publicPaved")
+        self.assertEqual(classify({"DIRT", "TURF-GRVL"}), "publicUnpaved")
+        self.assertEqual(classify({"TURF", ""}), "unknown")
+        self.assertEqual(classify({"ASPH-TURF"}), "unknown")
+        self.assertEqual(classify({"TRTD"}), "unknown")
+        self.assertEqual(classify(set()), "unknown")
+        self.assertEqual(classify({"ASPH"}, FACILITY_USE_CODE="PR"), "privateUse")
+        self.assertEqual(classify({"ASPH"}, SITE_TYPE_CODE="H"), "heliport")
+        self.assertEqual(classify({"WATER"}, SITE_TYPE_CODE="C"), "seaplane")
+        self.assertEqual(classify({"ASPH"}, OWNERSHIP_TYPE_CODE="CG"), "military")
+        self.assertEqual(classify({"ASPH"}, OWNERSHIP_TYPE_CODE="MA", JOINT_USE_FLAG="Y"), "publicPaved")
+        self.assertEqual(classify({"ASPH"}, FACILITY_USE_CODE=""), "unknown")
+        self.assertEqual(classify({"ASPH"}, SITE_TYPE_CODE="G"), "unknown")
+
+    def test_all_runway_surfaces_join_by_site_and_type(self):
+        base = dict(EFF_DATE="2026/11/26", SITE_NO="12345", SITE_TYPE_CODE="A")
+        path = self.csv("APT_RWY.csv", [dict(base, SURFACE_TYPE_CODE="TURF"),
+                                        dict(base, SURFACE_TYPE_CODE="ASPH"),
+                                        dict(base, SITE_TYPE_CODE="H", SURFACE_TYPE_CODE="CONC")])
+        self.assertEqual(load_runway_surfaces(path, self.cycle),
+                         {("12345", "A"): {"TURF", "ASPH"}, ("12345", "H"): {"CONC"}})
 
     def test_mixed_cycles_rejected(self):
         path = self.csv("mixed.csv", [{"EFF_DATE": "2026/11/26", "VALUE": "1"},

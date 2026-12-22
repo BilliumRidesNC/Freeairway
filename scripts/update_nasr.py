@@ -121,11 +121,52 @@ def airport_frequency(row, frequencies):
     ) or None
 
 
-def load_airports(apt_path, longest_runways, frequencies, target_states, cycle):
+# Display-only classification; never infer access or surface from identifiers.
+# FAA APT_BASE FACILITY_USE_CODE is independent of OWNERSHIP_TYPE_CODE.
+MILITARY_OWNERS = {"MA", "MN", "MR", "CG"}
+PAVED = {"ASPH", "CONC", "ASPH-CONC", "CONC-ASPH", "PEM", "ASPH-TRTD", "CONC-TRTD"}
+UNPAVED_PARTS = {"TURF", "GRASS", "DIRT", "GRVL", "GRAVEL", "SAND", "CLAY", "SOD", "CALICHE", "TRTD"}
+
+
+def load_runway_surfaces(rwy_path, cycle):
+    surfaces = defaultdict(set)
+    for row in read_cycle_csv(rwy_path, cycle, {"SITE_NO", "SITE_TYPE_CODE", "SURFACE_TYPE_CODE"}):
+        key = site_key(row)
+        if all(key):
+            surfaces[key].add(field(row, "SURFACE_TYPE_CODE"))
+    return surfaces
+
+
+def airport_display_type(row, surfaces):
+    kind = field(row, "SITE_TYPE_CODE")
+    use = field(row, "FACILITY_USE_CODE")
+    owner = field(row, "OWNERSHIP_TYPE_CODE")
+    if owner in MILITARY_OWNERS and not (use == "PU" and field(row, "JOINT_USE_FLAG") == "Y"):
+        return "military"
+    if kind == "H":
+        return "heliport"
+    if kind == "C":
+        return "seaplane"
+    if kind != "A" or use not in {"PU", "PR"} or owner not in MILITARY_OWNERS | {"PU", "PR"}:
+        return "unknown"
+    if use == "PR":
+        return "privateUse"
+    values = surfaces.get(site_key(row), set())
+    if any(value in PAVED for value in values):
+        return "publicPaved"
+    if values and all(set(value.split("-")) <= UNPAVED_PARTS and
+                      set(value.split("-")) - {"TRTD"} for value in values):
+        return "publicUnpaved"
+    return "unknown"
+
+
+def load_airports(apt_path, longest_runways, frequencies, target_states, cycle, surfaces=None):
     """Returns dict mapping STATE_CODE -> list of airport waypoint dicts."""
     by_state = defaultdict(list)
     required = {"SITE_NO", "SITE_TYPE_CODE", "ARPT_STATUS", "STATE_CODE", "ARPT_ID",
                 "ICAO_ID", "LAT_DECIMAL", "LONG_DECIMAL", "ARPT_NAME", "CITY", "ELEV"}
+    if surfaces is not None:
+        required.update({"FACILITY_USE_CODE", "OWNERSHIP_TYPE_CODE", "JOINT_USE_FLAG"})
     for row in read_cycle_csv(apt_path, cycle, required):
         # Filter to open airports
         status = field(row, "ARPT_STATUS")
@@ -164,6 +205,7 @@ def load_airports(apt_path, longest_runways, frequencies, target_states, cycle):
             "name": name,
             "city": city_label,
             "isVor": False,
+            "airportType": airport_display_type(row, surfaces or {}),
             "lat": round(lat, 5),
             "lon": round(lon, 5),
             "runway": f"{length:,} ft (physical max)" if length is not None else None,
@@ -234,7 +276,8 @@ def main():
 
     runways = load_longest_runways(os.path.join(args.input, "APT_RWY.csv"), args.cycle)
     frequencies = load_airport_frequencies(os.path.join(args.input, "FRQ.csv"), args.cycle)
-    airports = load_airports(os.path.join(args.input, "APT_BASE.csv"), runways, frequencies, target_states, args.cycle)
+    surfaces = load_runway_surfaces(os.path.join(args.input, "APT_RWY.csv"), args.cycle)
+    airports = load_airports(os.path.join(args.input, "APT_BASE.csv"), runways, frequencies, target_states, args.cycle, surfaces)
     navaids = load_navaids(os.path.join(args.input, "NAV_BASE.csv"), target_states, args.cycle)
     if not airports or any(not airports.get(state) for state in target_states):
         raise ValueError("Requested state is missing airport records")
