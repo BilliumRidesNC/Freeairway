@@ -8,6 +8,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'models/database_currency.dart';
 import 'models/chart_pack.dart';
+import 'models/airspace_pack.dart';
 import 'models/navigation.dart';
 import 'models/station_weather.dart';
 import 'services/metar_service.dart';
@@ -427,6 +428,10 @@ class _MapScreenState extends State<MapScreen> {
   _SheetTab _activeTab = _SheetTab.route;
   String _basemap = 'street'; // street, sat, sectional
   ChartPack? _chartPack;
+  AirspacePack? _airspacePack;
+  bool _showAirspace = false;
+  final Set<String> _airspaceClasses = {'B', 'C', 'D'};
+  static const double _airspaceMinZoom = 7;
 
   final List<Waypoint> _route = [];
   Waypoint? _selected;
@@ -449,6 +454,7 @@ class _MapScreenState extends State<MapScreen> {
   Future<void> _initApp() async {
     try {
       _chartPack = await ChartPack.load();
+      _airspacePack = await AirspacePack.load();
       await _loadRegionManifest();
       await _loadPersistedState();
     } catch (_) {
@@ -1167,6 +1173,11 @@ class _MapScreenState extends State<MapScreen> {
             options: MapOptions(
               initialCenter: const LatLng(35.65, -79.4),
               initialZoom: 7.4,
+              onTap: (_, point) {
+                if (_showAirspace && !_tapToAdd && _zoom >= _airspaceMinZoom) {
+                  _showAirspaceDetails(point);
+                }
+              },
               onPositionChanged: (pos, _) {
                 if ((pos.zoom - _zoom).abs() >= 0.25 && mounted) {
                   setState(() => _zoom = pos.zoom);
@@ -1187,6 +1198,11 @@ class _MapScreenState extends State<MapScreen> {
                   key: ValueKey(_basemap),
                   urlTemplate: _tileUrl,
                   userAgentPackageName: 'com.billium.freeairway',
+                ),
+              if (_showAirspace && _airspacePack != null && _zoom >= _airspaceMinZoom)
+                PolylineLayer(
+                  simplificationTolerance: 0,
+                  polylines: _airspaceOutlines(),
                 ),
               if (_route.length >= 2)
                 PolylineLayer(
@@ -1386,6 +1402,18 @@ class _MapScreenState extends State<MapScreen> {
               crossAxisAlignment: CrossAxisAlignment.end,
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (_showAirspace && _airspacePack != null)
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 4),
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(color: const Color(0xEE0A0F14), borderRadius: BorderRadius.circular(6)),
+                    child: Text(
+                      '${_airspacePack!.notice(DateTime.now().toUtc())}\n'
+                      '${_zoom < _airspaceMinZoom ? "Zoom in to display boundaries" : "B/C/D only • Tap inside outlines"}\n'
+                      'Outside regional coverage: incomplete',
+                      style: const TextStyle(fontSize: 9.5, color: Colors.amberAccent),
+                    ),
+                  ),
                 _databaseStatusChip(),
                 Container(
                   margin: const EdgeInsets.only(bottom: 6),
@@ -1972,6 +2000,88 @@ class _MapScreenState extends State<MapScreen> {
         ],
       );
 
+  Color _airspaceColor(String cls) => switch (cls) {
+    'B' => const Color(0xFF4D9BFF),
+    'C' => const Color(0xFFCF62B4),
+    _ => const Color(0xFF4D9BFF),
+  };
+
+  List<Polyline> _airspaceOutlines() {
+    final pack = _airspacePack!;
+    return [
+      Polyline(
+        points: [
+          LatLng(pack.bounds[1], pack.bounds[0]),
+          LatLng(pack.bounds[1], pack.bounds[2]),
+          LatLng(pack.bounds[3], pack.bounds[2]),
+          LatLng(pack.bounds[3], pack.bounds[0]),
+          LatLng(pack.bounds[1], pack.bounds[0]),
+        ],
+        color: Colors.grey,
+        strokeWidth: 1.5,
+        pattern: const StrokePattern.dotted(),
+      ),
+      for (final feature in pack.features)
+        if (_airspaceClasses.contains(feature.airspaceClass))
+          for (final polygon in feature.polygons)
+            for (final ring in polygon)
+              Polyline(
+                points: ring,
+                color: feature.exclusion ? Colors.amber : _airspaceColor(feature.airspaceClass),
+                strokeWidth: 2.5,
+                borderStrokeWidth: 0.6,
+                borderColor: Colors.black54,
+                pattern: feature.exclusion ? const StrokePattern.dotted()
+                    : feature.airspaceClass == 'D' ? const StrokePattern.dashed(segments: [8, 5])
+                    : const StrokePattern.solid(),
+              ),
+    ];
+  }
+
+  void _showAirspaceDetails(LatLng point) {
+    final pack = _airspacePack;
+    if (pack == null || !pack.covers(point)) {
+      return; // No detail claims outside the regional preview.
+    }
+    final matches = pack.at(point, _airspaceClasses).toList();
+    if (matches.isEmpty) return;
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF101820),
+      builder: (_) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.65),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(children: [
+                  const Expanded(child: Text('Airspace at selected point', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold))),
+                  IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close)),
+                ]),
+                Text(pack.notice(DateTime.now().toUtc()), style: const TextStyle(color: Colors.amberAccent)),
+                const Text('Selected B/C/D records only. Boundaries, hours and NOTAMs must be checked against official FAA sources. No clearance or airspace status is inferred.'),
+                for (final feature in matches) ...[
+                  const Divider(),
+                  Text('Class ${feature.airspaceClass} • ${feature.name}',
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: _airspaceColor(feature.airspaceClass))),
+                  if (feature.exclusion) const Text('FAA exclusion record — not an included airspace volume', style: TextStyle(color: Colors.amberAccent)),
+                  Text('Lower: ${feature.lower}'),
+                  Text('Upper: ${feature.upper}'),
+                  Text('Hours: ${feature.hours}'),
+                  if (feature.remarks.isNotEmpty) Text(feature.remarks),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   void _showLayerSheet() {
     showModalBottomSheet(
       context: context,
@@ -2008,6 +2118,38 @@ class _MapScreenState extends State<MapScreen> {
                     _mapCtrl.move(const LatLng(35.55, -79.95), 9.0);
                   },
                 ),
+                const Divider(),
+                const Text('AIRSPACE OVERLAY', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white54)),
+                SwitchListTile(
+                  title: const Text('FAA vector airspace (preview)'),
+                  subtitle: Text(_airspacePack == null
+                      ? 'Airspace pack unavailable in this build'
+                      : 'Regional B/C/D only • offline • ground test'),
+                  value: _showAirspace,
+                  onChanged: _airspacePack == null ? null : (v) {
+                    setState(() => _showAirspace = v);
+                    Navigator.pop(context);
+                  },
+                ),
+                if (_showAirspace) ...[
+                  for (final entry in [('B', 'Class B — solid blue'), ('C', 'Class C — solid magenta'), ('D', 'Class D — dashed blue')])
+                    CheckboxListTile(
+                      dense: true,
+                      title: Text(entry.$2, style: TextStyle(color: _airspaceColor(entry.$1))),
+                      value: _airspaceClasses.contains(entry.$1),
+                      onChanged: (enabled) {
+                        setState(() {
+                          if (enabled == true) {
+                            _airspaceClasses.add(entry.$1);
+                          } else {
+                            _airspaceClasses.remove(entry.$1);
+                          }
+                        });
+                        Navigator.pop(context);
+                      },
+                    ),
+                  const Text('Gray dotted line: regional selection envelope. Amber dotted: exclusion record. Class E and special-use airspace not included. Verify official FAA information.', style: TextStyle(fontSize: 11, color: Colors.amberAccent)),
+                ],
                 const Divider(),
                 SwitchListTile(
                   title: const Text('Route-Only Map View'),
