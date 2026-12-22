@@ -13,6 +13,7 @@ import 'models/navigation.dart';
 import 'models/station_weather.dart';
 import 'services/metar_service.dart';
 import 'widgets/map_overlays.dart';
+import 'widgets/airspace_layer_controls.dart';
 
 void main() => runApp(const FreeAirwayApp());
 
@@ -2095,8 +2096,16 @@ class _MapScreenState extends State<MapScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('BASEMAP', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white54)),
-                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    const Expanded(child: Text('BASEMAP', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white54))),
+                    IconButton(
+                      tooltip: 'Close layers',
+                      icon: const Icon(Icons.close),
+                      onPressed: () => Navigator.pop(context),
+                    ),
+                  ],
+                ),
                 for (final entry in [('street', 'Street (OpenStreetMap)'), ('sat', 'Satellite (Esri)')])
                   ListTile(
                     title: Text(entry.$2),
@@ -2120,37 +2129,17 @@ class _MapScreenState extends State<MapScreen> {
                   },
                 ),
                 const Divider(),
-                const Text('AIRSPACE OVERLAY', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white54)),
-                SwitchListTile(
-                  title: const Text('FAA vector airspace (preview)'),
-                  subtitle: Text(_airspacePack == null
-                      ? 'Airspace pack unavailable in this build'
-                      : 'Regional B/C/D only • offline • ground test'),
-                  value: _showAirspace,
-                  onChanged: _airspacePack == null ? null : (v) {
-                    setState(() => _showAirspace = v);
-                    Navigator.pop(context);
-                  },
+                AirspaceLayerControls(
+                  available: _airspacePack != null,
+                  enabled: _showAirspace,
+                  classes: _airspaceClasses,
+                  onEnabledChanged: (value) => setState(() => _showAirspace = value),
+                  onClassesChanged: (classes) => setState(() {
+                    _airspaceClasses
+                      ..clear()
+                      ..addAll(classes);
+                  }),
                 ),
-                if (_showAirspace) ...[
-                  for (final entry in [('B', 'Class B — solid blue'), ('C', 'Class C — solid magenta'), ('D', 'Class D — dashed blue')])
-                    CheckboxListTile(
-                      dense: true,
-                      title: Text(entry.$2, style: TextStyle(color: _airspaceColor(entry.$1))),
-                      value: _airspaceClasses.contains(entry.$1),
-                      onChanged: (enabled) {
-                        setState(() {
-                          if (enabled == true) {
-                            _airspaceClasses.add(entry.$1);
-                          } else {
-                            _airspaceClasses.remove(entry.$1);
-                          }
-                        });
-                        Navigator.pop(context);
-                      },
-                    ),
-                  const Text('Gray dotted line: regional selection envelope. Amber dotted: exclusion record. Class E and special-use airspace not included. Verify official FAA information.', style: TextStyle(fontSize: 11, color: Colors.amberAccent)),
-                ],
                 const Divider(),
                 SwitchListTile(
                   title: const Text('Route-Only Map View'),
