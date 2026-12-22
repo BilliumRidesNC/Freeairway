@@ -1,7 +1,7 @@
 name: Phase 1 validation APK
 on:
   push:
-    branches: ['phase1/alpha-validation']
+    branches: ['phase1/alpha-validation', 'phase1/ui-polish']
   workflow_dispatch:
 
 permissions:
@@ -28,7 +28,7 @@ jobs:
         run: |
           flutter --version
           flutter pub get
-          flutter test test/route_restore_test.dart test/data_status_test.dart
+          flutter test
       - name: Check Dart analysis
         run: flutter analyze --no-fatal-infos
       - name: Initialize Android project

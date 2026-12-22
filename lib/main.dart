@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'models/database_currency.dart';
 import 'models/station_weather.dart';
 import 'services/metar_service.dart';
+import 'widgets/map_overlays.dart';
 
 void main() => runApp(const FreeAirwayApp());
 
@@ -705,20 +706,16 @@ class _MapScreenState extends State<MapScreen> {
     setState(() => _route.add(w));
     _persistState();
     if (showSnack && mounted) {
-      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).clearSnackBars();
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Added ${w.id} to route'),
-          action: SnackBarAction(
-            label: 'UNDO',
-            onPressed: () {
-              if (insertIndex < _route.length && _route[insertIndex].id == w.id) {
-                setState(() => _route.removeAt(insertIndex));
-                _persistState();
-              }
-            },
-          ),
-          duration: const Duration(seconds: 3),
+        routeEditSnackBar(
+          message: 'Added ${w.id} to route',
+          onUndo: () {
+            if (insertIndex < _route.length && _route[insertIndex].id == w.id) {
+              setState(() => _route.removeAt(insertIndex));
+              _persistState();
+            }
+          },
         ),
       );
     }
@@ -1026,20 +1023,17 @@ class _MapScreenState extends State<MapScreen> {
       _highlightedLegIndex = null;
     });
     _persistState();
-    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    ScaffoldMessenger.of(context).clearSnackBars();
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Removed ${removed.id}'),
-        action: SnackBarAction(
-          label: 'UNDO',
-          onPressed: () {
-            setState(() {
-              final target = index <= _route.length ? index : _route.length;
-              _route.insert(target, removed);
-            });
-            _persistState();
-          },
-        ),
+      routeEditSnackBar(
+        message: 'Removed ${removed.id}',
+        onUndo: () {
+          setState(() {
+            final target = index <= _route.length ? index : _route.length;
+            _route.insert(target, removed);
+          });
+          _persistState();
+        },
         duration: const Duration(seconds: 4),
       ),
     );
@@ -1304,14 +1298,10 @@ class _MapScreenState extends State<MapScreen> {
             ],
           ),
 
-          // Full-Width Top Search Bar
-          SafeArea(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (_showWarning)
-                  Container(
+          // Search and map controls share a layout so they cannot overlap.
+          MapHeaderLayout(
+            warning: _showWarning
+                ? Container(
                     margin: const EdgeInsets.fromLTRB(10, 6, 10, 4),
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                     decoration: BoxDecoration(
@@ -1338,31 +1328,31 @@ class _MapScreenState extends State<MapScreen> {
                         ),
                       ],
                     ),
-                  ),
-                Container(
-                  margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: const Color(0xEE0E161E),
-                    border: Border.all(color: Colors.white12),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: TextField(
-                    controller: _searchCtrl,
-                    textCapitalization: TextCapitalization.characters,
-                    decoration: const InputDecoration(
-                      hintText: 'Search airport or navaid',
-                      hintStyle: TextStyle(fontSize: 14, color: Colors.white54),
-                      prefixIcon: Icon(Icons.search, size: 22, color: Color(0xFF00E5FF)),
-                      border: InputBorder.none,
-                      isDense: true,
-                    ),
-                    onSubmitted: _handleSearch,
-                  ),
+                  ) : null,
+            search: Container(
+              margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: const Color(0xEE0E161E),
+                border: Border.all(color: Colors.white12),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: TextField(
+                controller: _searchCtrl,
+                textCapitalization: TextCapitalization.characters,
+                decoration: const InputDecoration(
+                  hintText: 'Search airport or navaid',
+                  hintStyle: TextStyle(fontSize: 14, color: Colors.white54),
+                  prefixIcon: Icon(Icons.search, size: 22, color: Color(0xFF00E5FF)),
+                  border: InputBorder.none,
+                  isDense: true,
                 ),
-                if (_tapToAdd)
-                  Container(
-                    margin: const EdgeInsets.fromLTRB(10, 4, 68, 0),
+                onSubmitted: _handleSearch,
+              ),
+            ),
+            tapHint: _tapToAdd
+                ? Container(
+                    margin: const EdgeInsets.fromLTRB(10, 0, 8, 0),
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                     decoration: BoxDecoration(
                       color: const Color(0xFFFF2EE6),
@@ -1373,16 +1363,8 @@ class _MapScreenState extends State<MapScreen> {
                       textAlign: TextAlign.center,
                       style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Colors.white),
                     ),
-                  ),
-              ],
-            ),
-          ),
-
-          // Floating Right-Edge Map Controls
-          Positioned(
-            right: 10,
-            top: MediaQuery.of(context).padding.top + (_showWarning ? 132 : 76),
-            child: Column(
+                  ) : null,
+            controls: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 _floatingControl(
