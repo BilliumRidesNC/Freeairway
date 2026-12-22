@@ -16,9 +16,9 @@ double distNm(LatLng a, LatLng b) {
   return 2 * earthRadiusNm * math.asin(math.sqrt(h.clamp(0.0, 1.0)));
 }
 
-/// Initial great-circle true course, rounded to the nearest degree.
+/// Initial great-circle true course, unrounded for wind calculations.
 /// Coincident and antipodal points have no unique initial course.
-int? trueCourse(LatLng a, LatLng b) {
+double? initialTrueCourseDegrees(LatLng a, LatLng b) {
   final lat1 = a.latitude * math.pi / 180;
   final lat2 = b.latitude * math.pi / 180;
   final dLon = (b.longitude - a.longitude) * math.pi / 180;
@@ -26,7 +26,14 @@ int? trueCourse(LatLng a, LatLng b) {
   final x = math.cos(lat1) * math.sin(lat2) -
       math.sin(lat1) * math.cos(lat2) * math.cos(dLon);
   if (x.abs() < 1e-12 && y.abs() < 1e-12) return null;
-  return ((math.atan2(y, x) * 180 / math.pi) + 360).round() % 360;
+  final course = ((math.atan2(y, x) * 180 / math.pi) + 360) % 360;
+  return course.isFinite ? course : null;
+}
+
+/// Preserve the existing whole-degree navigation display.
+int? trueCourse(LatLng a, LatLng b) {
+  final course = initialTrueCourseDegrees(a, b);
+  return course == null ? null : course.round() % 360;
 }
 
 bool validPerformance(double? ktas, double? gph) =>
