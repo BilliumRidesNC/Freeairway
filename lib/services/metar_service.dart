@@ -1,0 +1,120 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+import '../models/station_weather.dart';
+
+class MetarRefreshResult {
+  final Map<String, StationWeather> reports;
+  final int failedBatches;
+  final int totalBatches;
+  const MetarRefreshResult(this.reports, this.failedBatches, this.totalBatches);
+}
+
+/// Fetches independent station batches. A valid empty response removes old
+/// observations; a failed batch retains only explicitly marked cached reports.
+Future<MetarRefreshResult> refreshMetars({
+  required Iterable<String> stationIds,
+  required Map<String, StationWeather> previous,
+  required Future<http.Response> Function(Uri) request,
+  int batchSize = 50,
+  Duration timeout = const Duration(seconds: 10),
+}) async {
+  if (batchSize <= 0) throw ArgumentError.value(batchSize);
+  final ids = stationIds.toSet().toList();
+  final updated = Map<String, StationWeather>.from(previous);
+  var failed = 0;
+  var total = 0;
+  for (var i = 0; i < ids.length; i += batchSize) {
+    total++;
+    final batch = ids.skip(i).take(batchSize).toSet();
+    final url = Uri.https('aviationweather.gov', '/api/data/metar',
+        {'ids': batch.join(','), 'format': 'json'});
+    try {
+      final response = await request(url).timeout(timeout);
+      if (response.statusCode != 200 && response.statusCode != 204) {
+        throw StateError('HTTP ${response.statusCode}');
+      }
+      final parsed = <String, StationWeather>{};
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        if (data is! List) throw const FormatException('METAR response not a list');
+        for (final item in data) {
+          if (item is! Map) throw const FormatException('Invalid METAR record');
+          final id = item['icaoId'];
+          if (id is! String) throw const FormatException('Missing METAR station identifier');
+          if (!batch.contains(id)) continue;
+          final wx = parseMetar(id, item);
+          final older = parsed[id];
+          if (older == null || (wx.obsTime != null &&
+              (older.obsTime == null || wx.obsTime!.isAfter(older.obsTime!)))) {
+            parsed[id] = wx;
+          }
+        }
+      }
+      // Apply atomically only after this batch is successfully decoded.
+      for (final id in batch) {
+        updated.remove(id);
+      }
+      updated.addAll(parsed);
+    } catch (_) {
+      failed++;
+      for (final id in batch) {
+        final cached = updated[id];
+        if (cached != null) updated[id] = cached.asCached();
+      }
+    }
+  }
+  return MetarRefreshResult(updated, failed, total);
+}
+
+StationWeather parseMetar(String id, Map item) {
+  final obsRaw = item['obsTime'];
+  DateTime? obsTime;
+  if (obsRaw is num && obsRaw.isFinite) {
+    obsTime = DateTime.fromMillisecondsSinceEpoch(obsRaw.toInt() * 1000, isUtc: true);
+  } else if (obsRaw is String && RegExp(r'(Z|[+-]\d{2}:?\d{2})$').hasMatch(obsRaw)) {
+    obsTime = DateTime.tryParse(obsRaw)?.toUtc();
+  }
+
+  final dir = item['wdir'];
+  final spd = item['wspd'];
+  final gst = item['wgst'];
+  String? wind;
+  if (spd is num) {
+    final dLabel = dir == null ? 'Unknown dir' : dir == 'VRB' ? 'VRB' : '$dir°';
+    wind = gst is num ? '$dLabel at ${spd}G$gst kt' : '$dLabel at $spd kt';
+  }
+  final hpa = item['altim'];
+  final altim = hpa is num ? '${(hpa * 0.02953).toStringAsFixed(2)} inHg' : null;
+  final visRaw = item['visib'];
+  final vis = visRaw != null ? '$visRaw SM' : null;
+
+  String? ceiling;
+  final clouds = item['clouds'];
+  if (clouds is List && clouds.isNotEmpty) {
+    final ceilingLayers = clouds.whereType<Map>().where(
+      (c) => const {'BKN', 'OVC', 'VV'}.contains(c['cover']),
+    ).toList();
+    if (ceilingLayers.isNotEmpty) {
+      final known = ceilingLayers.where((c) => c['base'] is num).toList()
+        ..sort((a, b) => (a['base'] as num).compareTo(b['base'] as num));
+      if (known.length != ceilingLayers.length) {
+        ceiling = 'Unknown ceiling base';
+      } else {
+        final layer = known.first;
+        ceiling = "${layer['cover']} ${layer['base']} ft";
+      }
+    } else if (clouds.first is Map) {
+      final first = clouds.first as Map;
+      final cover = first['cover'];
+      final base = first['base'];
+      if (const {'CLR', 'SKC', 'FEW', 'SCT', 'NSC', 'NCD'}.contains(cover)) {
+        ceiling = base != null ? 'None ($cover $base)' : 'None ($cover)';
+      }
+    }
+  }
+
+  return StationWeather(stationId: id, fltCat: item['fltCat'] as String?,
+      rawOb: item['rawOb'] as String?, wind: wind, altimeter: altim,
+      visibility: vis, ceiling: ceiling, obsTime: obsTime);
+}
