@@ -1,0 +1,25 @@
+name: Phase 2.3 FAA airspace schema audit
+on:
+  push:
+    branches: ['phase2/vector-airspace']
+    paths:
+      - 'scripts/audit_airspace.py'
+      - '.github/workflows/phase23-airspace-audit.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y gdal-bin python3-gdal
+          /usr/bin/python3 scripts/audit_airspace.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FAA-airspace-schema-audit
+          path: airspace-audit.json
+          if-no-files-found: error
