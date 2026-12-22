@@ -14,12 +14,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Test registry importer and build technical-only offline pack
-        run: |
-          python -m unittest discover -s test -p 'test_aircraft_registry.py' -v
-          curl --fail --location --retry 3 --max-time 180 https://registry.faa.gov/database/ReleasableAircraft.zip -o "$RUNNER_TEMP/registry.zip"
-          python scripts/build_aircraft_registry.py "$RUNNER_TEMP/registry.zip"
-          rm "$RUNNER_TEMP/registry.zip"
+      - name: Test registry importer
+        run: python -m unittest discover -s test -p 'test_aircraft_registry.py' -v
       - name: Build pinned FAA airspace and chart packs
         run: |
           sudo apt-get update
@@ -49,6 +45,11 @@ jobs:
       - run: flutter pub get
       - run: flutter test
       - run: flutter analyze --no-fatal-infos
+      - name: Build technical-only offline registry pack (required for APK)
+        run: |
+          curl --fail --location --retry 3 --max-time 180 https://registry.faa.gov/database/ReleasableAircraft.zip -o "$RUNNER_TEMP/registry.zip"
+          python scripts/build_aircraft_registry.py "$RUNNER_TEMP/registry.zip"
+          rm "$RUNNER_TEMP/registry.zip"
       - name: Initialize Android project
         run: |
           flutter create . --org com.billium

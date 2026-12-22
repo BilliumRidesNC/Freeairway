@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/material.dart';
+import 'package:freeairway/widgets/aircraft_fuel_widgets.dart';
 import 'package:freeairway/models/aircraft_registration.dart';
 import 'package:freeairway/models/aircraft_fuel.dart';
 
@@ -9,6 +11,24 @@ void main() {
   Uint8List shard(Map<String, Object> records) => Uint8List.fromList(gzip.encode(utf8.encode(jsonEncode({
     'version': 1, 'sourceDate': '2026-01-01', 'records': records,
   }))));
+  testWidgets('lookup requires explicit acceptance and leaves performance empty', (tester) async {
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: AircraftProfileDialog(
+      newId: 'test', lookup: (tail) async => decodeRegistryShard((tail,
+        shard({'N123AB': ['TEST', 'MODEL', 'S1', '', '', '', '1000001']}))),
+    ))));
+    await tester.enterText(find.byType(TextField).first, 'N123AB');
+    await tester.tap(find.text('Look up aircraft'));
+    await tester.pumpAndSettle();
+    expect(find.text('N123AB • TEST MODEL'), findsOneWidget);
+    final name = find.widgetWithText(TextFormField, 'Aircraft name / registration');
+    expect(tester.widget<TextFormField>(name).controller!.text, isEmpty);
+    await tester.ensureVisible(find.text('Use aircraft identity'));
+    await tester.tap(find.text('Use aircraft identity'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextFormField>(name).controller!.text, 'N123AB • TEST MODEL');
+    final cruise = find.widgetWithText(TextFormField, 'Cruise KTAS');
+    expect(tester.widget<TextFormField>(cruise).controller!.text, isEmpty);
+  });
   test('strict US N-number normalization', () {
     for (final tail in ['N1', 'N12345', 'N123AB', 'N1234A', 'N9Z']) {
       expect(normalizeNNumber(' ${tail.toLowerCase()} '), tail);
