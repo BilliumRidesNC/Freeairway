@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show compute, listEquals;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_map/flutter_map.dart';
 import 'package:http/http.dart' as http;
@@ -9,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'models/database_currency.dart';
 import 'models/chart_pack.dart';
 import 'models/airspace_pack.dart';
+import 'models/route_airspace.dart';
 import 'models/navigation.dart';
 import 'models/station_weather.dart';
 import 'services/metar_service.dart';
@@ -433,6 +435,13 @@ class _MapScreenState extends State<MapScreen> {
   bool _showAirspace = false;
   final Set<String> _airspaceClasses = {'B', 'C', 'D'};
   static const double _airspaceMinZoom = 7;
+  double? _cruiseMsl; // Session preview only; no implied default or saved-plan altitude.
+  AirspacePack? _reviewPack;
+  List<LatLng> _reviewPoints = const [];
+  List<LegAirspaceReview>? _routeReview;
+  bool _reviewFailed = false;
+  Timer? _reviewTimer;
+  int _reviewGeneration = 0;
 
   final List<Waypoint> _route = [];
   Waypoint? _selected;
@@ -473,6 +482,7 @@ class _MapScreenState extends State<MapScreen> {
   @override
   void dispose() {
     _statusTimer?.cancel();
+    _reviewTimer?.cancel();
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -1148,6 +1158,7 @@ class _MapScreenState extends State<MapScreen> {
 
   @override
   Widget build(BuildContext context) {
+    _refreshRouteAirspace();
     double totalNm = 0;
     for (int i = 0; i < _route.length - 1; i++) {
       totalNm += distNm(_route[i].pos, _route[i + 1].pos);
@@ -1227,6 +1238,18 @@ class _MapScreenState extends State<MapScreen> {
                       ),
                   ],
                 ),
+              if (_showAirspace && _zoom >= _airspaceMinZoom && _routeReview != null) ...[
+                PolylineLayer(polylines: [
+                  for (final item in _reviewSpans())
+                    if (item.first != item.last)
+                      Polyline(points: item, strokeWidth: 5, color: Colors.amberAccent),
+                ]),
+                CircleLayer(circles: [
+                  for (final item in _reviewSpans())
+                    if (item.first == item.last)
+                      CircleMarker(point: item.first, radius: 5, color: Colors.amberAccent),
+                ]),
+              ],
               MarkerLayer(
                 markers: orderedWaypoints.map((w) {
                   final inRoute = _route.any((r) => r.id == w.id);
@@ -1412,7 +1435,8 @@ class _MapScreenState extends State<MapScreen> {
                     child: Text(
                       '${_airspacePack!.notice(DateTime.now().toUtc())}\n'
                       '${_zoom < _airspaceMinZoom ? "Zoom in to display boundaries" : "B/C/D only • Tap inside outlines"}\n'
-                      'Outside regional coverage: incomplete',
+                      'Outside regional coverage: incomplete\n'
+                      'Amber route: possible or unresolved preview overlap',
                       style: const TextStyle(fontSize: 9.5, color: Colors.amberAccent),
                     ),
                   ),
@@ -1779,6 +1803,82 @@ class _MapScreenState extends State<MapScreen> {
     );
   }
 
+  void _refreshRouteAirspace() {
+    final pack = _airspacePack;
+    final points = _routeRestoreError == null
+        ? _route.map((w) => w.pos).toList() : <LatLng>[];
+    if (identical(pack, _reviewPack) && listEquals(points, _reviewPoints)) return;
+    _reviewPack = pack;
+    _reviewPoints = points;
+    _routeReview = null; // Never show results for an earlier route.
+    _reviewFailed = false;
+    _reviewTimer?.cancel();
+    final generation = ++_reviewGeneration;
+    if (pack == null || points.length < 2) return;
+    _reviewTimer = Timer(const Duration(milliseconds: 180), () async {
+      try {
+        final result = await compute(reviewRouteAirspace, RouteAirspaceRequest(pack, points));
+        if (mounted && generation == _reviewGeneration) {
+          setState(() => _routeReview = result);
+        }
+      } catch (_) {
+        if (mounted && generation == _reviewGeneration) {
+          setState(() => _reviewFailed = true);
+        }
+      }
+    });
+  }
+
+  Iterable<List<LatLng>> _reviewSpans() sync* {
+    for (final leg in _routeReview ?? const <LegAirspaceReview>[]) {
+      for (final encounter in leg.encounters) {
+        final assessment = encounter.assess(_cruiseMsl);
+        if (assessment == AltitudeAssessment.possibleOverlap ||
+            assessment == AltitudeAssessment.unresolved) {
+          yield* encounter.spans;
+        }
+      }
+    }
+  }
+
+  String _assessmentLabel(AirspaceEncounter encounter) =>
+      switch (encounter.assess(_cruiseMsl)) {
+        AltitudeAssessment.possibleOverlap => 'Cruise at/within reported MSL limits',
+        AltitudeAssessment.outsideReportedMsl => 'Cruise outside reported MSL limits only',
+        AltitudeAssessment.unresolved => 'Altitude overlap unresolved — verify limits',
+        AltitudeAssessment.exclusion => 'FAA exclusion record — verify separately',
+      };
+
+  Widget _reviewForLeg(int index) {
+    final reviews = _routeReview;
+    if (reviews == null || index >= reviews.length) return const SizedBox.shrink();
+    final review = reviews[index];
+    final coverage = switch (review.coverage) {
+      RouteCoverage.withinRegion => 'Within regional selection envelope',
+      RouteCoverage.partial => 'Partial regional coverage — only covered portion reviewed',
+      RouteCoverage.outside => 'Outside regional coverage — not reviewed',
+      RouteCoverage.unsupported => 'Route geometry unsupported — not reviewed',
+    };
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const SizedBox(height: 6),
+      Text(coverage, style: const TextStyle(fontSize: 10.5, color: Colors.white60)),
+      if (review.encounters.isEmpty &&
+          (review.coverage == RouteCoverage.withinRegion || review.coverage == RouteCoverage.partial))
+        const Text('No B/C/D record intersections in reviewed segment. Not a clearance.',
+            style: TextStyle(fontSize: 10.5, color: Colors.white60)),
+      for (final encounter in review.encounters) ...[
+        const SizedBox(height: 5),
+        Text('Class ${encounter.airspaceClass} • ${encounter.name}',
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+        Text(_assessmentLabel(encounter), style: const TextStyle(fontSize: 11, color: Colors.amberAccent)),
+        Text('${encounter.lower} → ${encounter.upper} • Hours: ${encounter.hours}',
+            style: const TextStyle(fontSize: 10.5, color: Colors.white70)),
+        if (encounter.remarks.isNotEmpty)
+          Text(encounter.remarks, style: const TextStyle(fontSize: 10.5, color: Colors.white60)),
+      ],
+    ]);
+  }
+
   Widget _buildNavLogTab() {
     final valid = validPerformance(_ktas, _gph);
     return Column(
@@ -1832,6 +1932,33 @@ class _MapScreenState extends State<MapScreen> {
             color: valid ? Colors.white60 : Colors.amberAccent,
           ),
         ),
+        const SizedBox(height: 8),
+        const Text('ROUTE AIRSPACE REVIEW • GROUND TEST',
+            style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white70)),
+        const SizedBox(height: 6),
+        TextFormField(
+          initialValue: _cruiseMsl?.toString() ?? '',
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: const InputDecoration(
+            labelText: 'Planned cruise altitude (ft MSL)',
+            helperText: 'Optional • session only',
+            isDense: true,
+            border: OutlineInputBorder(),
+          ),
+          onChanged: (value) {
+            final altitude = double.tryParse(value);
+            setState(() => _cruiseMsl = altitude != null && altitude.isFinite && altitude >= 0
+                ? altitude : null);
+          },
+        ),
+        const SizedBox(height: 4),
+        Text(_airspacePack?.notice(DateTime.now().toUtc()) ?? 'Airspace data unavailable in this build.',
+            style: const TextStyle(fontSize: 10.5, color: Colors.amberAccent)),
+        const Text('All regional B/C/D records, independent of class filters. Displayed straight map legs only; not geodesic, terrain, climb/descent, active status or clearance. Class E and special-use airspace excluded. Verify current FAA sources and NOTAMs. Enable airspace overlay to see amber portions.',
+            style: TextStyle(fontSize: 10.5, color: Colors.white60)),
+        if (_route.length >= 2 && _airspacePack != null && _routeReview == null)
+          Text(_reviewFailed ? 'Airspace calculation unavailable.' : 'Reviewing route…',
+              style: const TextStyle(color: Colors.amberAccent, fontSize: 11)),
         const SizedBox(height: 8),
         if (_route.length < 2)
           const Text('Add at least two waypoints to generate a navlog.',
@@ -1887,6 +2014,7 @@ class _MapScreenState extends State<MapScreen> {
                       if (valid && estimate == null)
                         const Text('Estimate unavailable: check performance inputs.',
                             style: TextStyle(color: Colors.amberAccent, fontSize: 10.5)),
+                      _reviewForLeg(i),
                     ],
                   ),
                 ),
