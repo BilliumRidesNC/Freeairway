@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:freeairway/models/airspace_pack.dart';
 import 'package:latlong2/latlong.dart';
@@ -24,6 +25,19 @@ Map<String, dynamic> fixture() => {
 };
 
 void main() {
+  final generated = File('assets/data/airspace_preview.json.gz');
+  test('generated FAA pack decodes and matches audited counts and control points', () {
+    final raw = utf8.decode(gzip.decode(generated.readAsBytesSync()));
+    final pack = AirspacePack.parse(raw);
+    expect(pack.features.length, 79);
+    for (final entry in {'B': 20, 'C': 29, 'D': 30}.entries) {
+      expect(pack.features.where((f) => f.airspaceClass == entry.key).length, entry.value);
+    }
+    expect(pack.at(const LatLng(35.214, -80.9431), {'B'}), isNotEmpty);
+    expect(pack.at(const LatLng(36.0978, -79.9373), {'C'}), isNotEmpty);
+    expect(pack.at(const LatLng(36.1337, -80.2220), {'D'}), isNotEmpty);
+    expect(pack.at(const LatLng(35.3878, -80.7091), {'B','D'}).map((f) => f.airspaceClass).toSet(), {'B','D'});
+  }, skip: !generated.existsSync());
   test('lon/lat, disjoint parts, holes and class filter', () {
     final pack = AirspacePack.parse(jsonEncode(fixture()));
     expect(pack.features.first.polygons.first.first.first, const LatLng(35, -81));

@@ -2033,7 +2033,7 @@ class _MapScreenState extends State<MapScreen> {
                 borderStrokeWidth: 0.6,
                 borderColor: Colors.black54,
                 pattern: feature.exclusion ? const StrokePattern.dotted()
-                    : feature.airspaceClass == 'D' ? const StrokePattern.dashed(segments: [8, 5])
+                    : feature.airspaceClass == 'D' ? StrokePattern.dashed(segments: const [8, 5])
                     : const StrokePattern.solid(),
               ),
     ];
