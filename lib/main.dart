@@ -7,6 +7,9 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'models/database_currency.dart';
+import 'models/station_weather.dart';
+import 'services/metar_service.dart';
 
 void main() => runApp(const FreeAirwayApp());
 
@@ -92,74 +95,6 @@ List<Waypoint> restoreRoute(List<String> ids, Iterable<Waypoint> catalog) {
     ].join('; '));
   }
   return ids.map((id) => byId[id]!.single).toList();
-}
-
-enum WxFreshness { current, stale, unavailable, demo }
-
-class StationWeather {
-  final String stationId;
-  final String? fltCat;
-  final String? rawOb;
-  final String? wind;
-  final String? altimeter;
-  final String? visibility;
-  final String? ceiling;
-  final DateTime? obsTime;
-  final bool isDemo;
-
-  const StationWeather({
-    required this.stationId,
-    this.fltCat,
-    this.rawOb,
-    this.wind,
-    this.altimeter,
-    this.visibility,
-    this.ceiling,
-    this.obsTime,
-    this.isDemo = false,
-  });
-
-  WxFreshness get freshness {
-    if (isDemo) return WxFreshness.demo;
-    if (obsTime == null) return WxFreshness.unavailable;
-    final age = DateTime.now().toUtc().difference(obsTime!);
-    // Allow small clock-skew buffer (-5 min); reject far-future or >90m old
-    if (age.inMinutes >= -5 && age.inMinutes <= 90) {
-      return WxFreshness.current;
-    }
-    return WxFreshness.stale;
-  }
-
-  String get obsLabel {
-    if (obsTime == null) return 'NO TIME';
-    final hh = obsTime!.hour.toString().padLeft(2, '0');
-    final mm = obsTime!.minute.toString().padLeft(2, '0');
-    return '${hh}${mm}Z';
-  }
-
-  Map<String, dynamic> toJson() => {
-        'stationId': stationId,
-        'fltCat': fltCat,
-        'rawOb': rawOb,
-        'wind': wind,
-        'altimeter': altimeter,
-        'visibility': visibility,
-        'ceiling': ceiling,
-        'obsTime': obsTime?.toUtc().toIso8601String(),
-        'isDemo': isDemo,
-      };
-
-  factory StationWeather.fromJson(Map<String, dynamic> j) => StationWeather(
-        stationId: j['stationId'] as String,
-        fltCat: j['fltCat'] as String?,
-        rawOb: j['rawOb'] as String?,
-        wind: j['wind'] as String?,
-        altimeter: j['altimeter'] as String?,
-        visibility: j['visibility'] as String?,
-        ceiling: j['ceiling'] as String?,
-        obsTime: j['obsTime'] != null ? DateTime.tryParse(j['obsTime'] as String)?.toUtc() : null,
-        isDemo: (j['isDemo'] as bool?) ?? false,
-      );
 }
 
 class RouteSnapshot {
@@ -488,6 +423,11 @@ class _MapScreenState extends State<MapScreen> {
   Future<void> _saveQueue = Future<void>.value();
 
   String? _nasrCycle;
+  String? _databaseLoadIssue;
+  bool _databaseLoading = true;
+  int _packLoadGeneration = 0;
+  Timer? _statusTimer;
+  bool _pendingWxRefresh = false;
   List<RegionPack> _availablePacks = [];
   Set<String> _enabledStates = {'NC'};
   List<Waypoint> _activeWaypoints = List<Waypoint>.from(kWaypoints);
@@ -516,6 +456,10 @@ class _MapScreenState extends State<MapScreen> {
   @override
   void initState() {
     super.initState();
+    _statusTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      // Re-evaluate age and cycle status without performing network requests.
+      if (mounted) setState(() {});
+    });
     _initApp();
   }
 
@@ -537,6 +481,7 @@ class _MapScreenState extends State<MapScreen> {
 
   @override
   void dispose() {
+    _statusTimer?.cancel();
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -564,28 +509,71 @@ class _MapScreenState extends State<MapScreen> {
       });
       await _reloadActivePacks();
     } catch (_) {
-      // No bundled manifest.json yet — keep built-in alpha NC catalog
+      if (mounted) {
+        setState(() {
+          _databaseLoading = false;
+          _databaseLoadIssue = 'FAA manifest unavailable — alpha fallback';
+        });
+      }
     }
   }
 
+  Future<List<Waypoint>> _readRegionPack(RegionPack pack) async {
+    final raw = await rootBundle.loadString('assets/data/${pack.file}');
+    final decoded = jsonDecode(raw) as Map<String, dynamic>;
+    if (decoded['cycle'] != _nasrCycle || decoded['state'] != pack.state ||
+        decoded['count'] != pack.count || pack.count <= 0) {
+      throw const FormatException('Regional pack metadata mismatch');
+    }
+    final items = (decoded['waypoints'] as List)
+        .map((e) => Waypoint.fromJson(e as Map<String, dynamic>)).toList();
+    final ids = items.map((w) => w.id).toSet();
+    if (items.length != pack.count || ids.length != items.length ||
+        items.any((w) => w.id.trim().isEmpty || !w.pos.latitude.isFinite ||
+            !w.pos.longitude.isFinite || w.pos.latitude.abs() > 90 ||
+            w.pos.longitude.abs() > 180)) {
+      throw const FormatException('Regional pack data mismatch');
+    }
+    return items;
+  }
+
   Future<void> _reloadActivePacks({bool refreshWx = false}) async {
-    if (_availablePacks.isEmpty) return;
+    if (!mounted) return;
+    final generation = ++_packLoadGeneration;
+    final enabled = Set<String>.from(_enabledStates);
+    setState(() => _databaseLoading = true);
     final loaded = <Waypoint>[];
+    final loadedIds = <String>{};
+    final failures = enabled.difference(_availablePacks.map((p) => p.state).toSet());
     for (final pack in _availablePacks) {
-      if (!_enabledStates.contains(pack.state)) continue;
+      if (!enabled.contains(pack.state)) continue;
       try {
-        final raw = await rootBundle.loadString('assets/data/${pack.file}');
-        final decoded = jsonDecode(raw) as Map<String, dynamic>;
-        final items = (decoded['waypoints'] as List? ?? const [])
-            .map((e) => Waypoint.fromJson(e as Map<String, dynamic>));
+        final items = await _readRegionPack(pack);
+        final ids = items.map((w) => w.id).toSet();
+        if (ids.any(loadedIds.contains)) {
+          throw const FormatException('Duplicate regional waypoint identifier');
+        }
         loaded.addAll(items);
+        loadedIds.addAll(ids);
       } catch (_) {
-        // Skip unreadable pack cleanly
+        failures.add(pack.state);
       }
     }
-    if (!mounted || loaded.isEmpty) return;
-    setState(() => _activeWaypoints = loaded);
-    if (refreshWx) _fetchLiveMetars();
+    if (!mounted || generation != _packLoadGeneration) return;
+    setState(() {
+      _databaseLoading = false;
+      _activeWaypoints = loaded.isEmpty ? List<Waypoint>.from(kWaypoints) : loaded;
+      _databaseLoadIssue = loaded.isEmpty
+          ? 'FAA packs unavailable — alpha fallback'
+          : failures.isNotEmpty ? 'FAA packs unavailable: ${failures.join(", ")}' : null;
+    });
+    if (refreshWx) {
+      if (_loadingWx) {
+        _pendingWxRefresh = true;
+      } else {
+        _fetchLiveMetars();
+      }
+    }
   }
 
   Future<void> _toggleStatePack(String stateCode, bool enabled) async {
@@ -606,12 +594,7 @@ class _MapScreenState extends State<MapScreen> {
     final catalog = <Waypoint>[];
     for (final pack in _availablePacks) {
       try {
-        final raw = await rootBundle.loadString('assets/data/${pack.file}');
-        final decoded = jsonDecode(raw) as Map<String, dynamic>;
-        final items = (decoded['waypoints'] as List)
-            .map((e) => Waypoint.fromJson(e as Map<String, dynamic>))
-            .toList();
-        catalog.addAll(items);
+        catalog.addAll(await _readRegionPack(pack));
       } catch (_) {
         // A waypoint from an unreadable pack must fail restoration rather
         // than be silently replaced with legacy fallback coordinates.
@@ -751,7 +734,7 @@ class _MapScreenState extends State<MapScreen> {
         altimeter: '30.12 inHg',
         visibility: '10 SM',
         ceiling: 'FEW 5,500 ft',
-        obsTime: DateTime.now().toUtc(),
+        obsTime: null, // Synthetic reports have no real observation time.
         isDemo: true,
       );
     }
@@ -837,7 +820,20 @@ class _MapScreenState extends State<MapScreen> {
       if (oldWx == null) continue;
       final newWx = _weatherFor(w);
 
-      if (oldWx.freshness != WxFreshness.unavailable &&
+      if (oldWx.isDemo != newWx.isDemo) {
+        diffs.add(DiffItem(
+          title: '${w.id} weather source changed',
+          detail: oldWx.isDemo ? 'Demo → live mode' : 'Live → demo mode',
+          isWarning: true,
+        ));
+      } else if (oldWx.freshnessAt(snap.savedAt) == WxFreshness.current &&
+          (newWx.freshness == WxFreshness.stale || newWx.freshness == WxFreshness.cached)) {
+        diffs.add(DiffItem(
+          title: '${w.id} weather no longer current',
+          detail: _freshnessText(newWx.freshness),
+          isWarning: true,
+        ));
+      } else if (oldWx.freshness != WxFreshness.unavailable &&
           newWx.freshness == WxFreshness.unavailable) {
         diffs.add(DiffItem(
           title: '${w.id} weather unavailable',
@@ -863,7 +859,7 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   Future<void> _fetchLiveMetars() async {
-    if (_loadingWx) return;
+    if (!mounted || _loadingWx) return;
 
     // Only query 4-letter ICAO station IDs (skips VORs & private strips like 7NC9/45NR)
     final icaoPattern = RegExp(r'^[A-Z]{4}$');
@@ -890,120 +886,37 @@ class _MapScreenState extends State<MapScreen> {
       _lastWxError = null;
     });
 
-    final allIds = orderedIds.toList();
-    final updated = Map<String, StationWeather>.from(_liveWx);
-    String? chunkError;
-    int successfulChunks = 0;
-
     try {
-      // Batch in chunks of 50 to stay well under AviationWeather.gov URL / result caps
-      const chunkSize = 50;
-      for (var i = 0; i < allIds.length; i += chunkSize) {
-        final chunk = allIds.sublist(
-          i,
-          (i + chunkSize > allIds.length) ? allIds.length : i + chunkSize,
-        );
-        final url = Uri.parse(
-          'https://aviationweather.gov/api/data/metar?ids=${chunk.join(",")}&format=json',
-        );
-
-        final res = await http
-            .get(url, headers: {'User-Agent': 'FreeAirway/0.5-alpha'})
-            .timeout(const Duration(seconds: 10));
-
-        if (res.statusCode == 204) {
-          // Valid response, just no METARs reported for this chunk
-          successfulChunks++;
-          continue;
-        }
-        if (res.statusCode != 200) {
-          chunkError = 'HTTP ${res.statusCode}';
-          continue;
-        }
-
-        successfulChunks++;
-        final List data = jsonDecode(res.body);
-        for (final item in data) {
-          if (item is! Map) continue;
-          final icao = item['icaoId'] as String?;
-          if (icao == null) continue;
-
-          DateTime? obsTime;
-          final obsRaw = item['obsTime'];
-          if (obsRaw is num) {
-            obsTime = DateTime.fromMillisecondsSinceEpoch(
-              obsRaw.toInt() * 1000,
-              isUtc: true,
-            );
-          }
-
-          final dir = item['wdir'];
-          final spd = item['wspd'];
-          final gst = item['wgst'];
-          String? wind;
-          if (spd is num) {
-            final dLabel = dir == null ? 'VRB' : '$dir°';
-            wind = gst is num ? '$dLabel at ${spd}G$gst kt' : '$dLabel at $spd kt';
-          }
-
-          final hpa = item['altim'];
-          final altim = hpa is num ? '${(hpa * 0.02953).toStringAsFixed(2)} inHg' : null;
-
-          final visRaw = item['visib'];
-          final vis = visRaw != null ? '$visRaw SM' : null;
-
-          String? ceiling;
-          final clouds = item['clouds'];
-          if (clouds is List && clouds.isNotEmpty) {
-            for (final c in clouds) {
-              if (c is Map) {
-                final cover = c['cover'] as String?;
-                final base = c['base'];
-                if (cover == 'BKN' || cover == 'OVC' || cover == 'VV') {
-                  ceiling = base != null ? '$cover $base ft' : cover;
-                  break;
-                }
-              }
-            }
-            if (ceiling == null && clouds.first is Map) {
-              final first = clouds.first as Map;
-              final cover = first['cover'] ?? 'CLR';
-              final base = first['base'];
-              ceiling = base != null ? 'None ($cover $base)' : cover.toString();
-            }
-          }
-
-          updated[icao] = StationWeather(
-            stationId: icao,
-            fltCat: item['fltCat'] as String?,
-            rawOb: item['rawOb'] as String?,
-            wind: wind,
-            altimeter: altim,
-            visibility: vis,
-            ceiling: ceiling,
-            obsTime: obsTime,
-          );
-        }
-      }
-
+      final result = await refreshMetars(
+        stationIds: orderedIds,
+        previous: _liveWx,
+        request: (url) => http.get(url, headers: {'User-Agent': 'FreeAirway/0.5-alpha'}),
+      );
       if (mounted) {
         setState(() {
-          _liveWx = updated;
-          _lastWxError = successfulChunks == 0 ? (chunkError ?? 'Unavailable') : null;
+          _liveWx = result.reports;
+          _lastWxError = result.failedBatches == 0 ? null
+              : '${result.failedBatches}/${result.totalBatches} batches failed';
         });
       }
-    } on TimeoutException {
-      if (mounted) setState(() => _lastWxError = 'Request timed out');
-    } catch (_) {
-      if (mounted) setState(() => _lastWxError = 'Offline or unavailable');
     } finally {
-      if (mounted) setState(() => _loadingWx = false);
+      if (mounted) {
+        setState(() => _loadingWx = false);
+        if (_pendingWxRefresh) {
+          _pendingWxRefresh = false;
+          _fetchLiveMetars();
+        }
+      }
     }
   }
+
   Color _catColor(Waypoint w, StationWeather wx) {
     if (w.isVor) return const Color(0xFF00E5FF);
     if (wx.freshness == WxFreshness.unavailable) return Colors.grey;
-    if (wx.freshness == WxFreshness.stale) return Colors.amberAccent;
+    if (wx.freshness == WxFreshness.demo) return Colors.cyanAccent;
+    if (wx.freshness == WxFreshness.stale || wx.freshness == WxFreshness.cached) {
+      return Colors.amberAccent;
+    }
     switch (wx.fltCat) {
       case 'VFR':
         return Colors.greenAccent;
@@ -1022,6 +935,8 @@ class _MapScreenState extends State<MapScreen> {
     switch (f) {
       case WxFreshness.current:
         return 'CURRENT';
+      case WxFreshness.cached:
+        return 'CACHED';
       case WxFreshness.stale:
         return 'STALE';
       case WxFreshness.demo:
@@ -1035,6 +950,7 @@ class _MapScreenState extends State<MapScreen> {
     switch (f) {
       case WxFreshness.current:
         return Colors.greenAccent;
+      case WxFreshness.cached:
       case WxFreshness.stale:
         return Colors.amberAccent;
       case WxFreshness.demo:
@@ -1321,7 +1237,8 @@ class _MapScreenState extends State<MapScreen> {
                   final inRoute = _route.any((r) => r.id == w.id);
                   final wx = _weatherFor(w);
                   final c = _catColor(w, wx);
-                  final isStale = !w.isVor && wx.freshness == WxFreshness.stale;
+                  final isStale = !w.isVor &&
+                      (wx.freshness == WxFreshness.stale || wx.freshness == WxFreshness.cached);
                   final displayLabel = showAllLabels || inRoute;
                   return Marker(
                     point: w.pos,
@@ -1341,7 +1258,7 @@ class _MapScreenState extends State<MapScreen> {
                         }
                       },
                       child: Semantics(
-                        label: isStale ? '${w.id} ${w.name} stale weather' : '${w.id} ${w.name}',
+                        label: isStale ? '${w.id} ${w.name} ${_freshnessText(wx.freshness).toLowerCase()} weather' : '${w.id} ${w.name}',
                         button: true,
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
@@ -1508,6 +1425,7 @@ class _MapScreenState extends State<MapScreen> {
               crossAxisAlignment: CrossAxisAlignment.end,
               mainAxisSize: MainAxisSize.min,
               children: [
+                _databaseStatusChip(),
                 Container(
                   margin: const EdgeInsets.only(bottom: 6),
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
@@ -1557,15 +1475,37 @@ class _MapScreenState extends State<MapScreen> {
     );
   }
 
+  String get _databaseStatus {
+    if (_databaseLoading) return 'FAA database loading';
+    if (_databaseLoadIssue != null) return _databaseLoadIssue!;
+    return databaseCurrencyLabel(databaseCurrency(_nasrCycle, DateTime.now()));
+  }
+
+  Widget _databaseStatusChip() {
+    final inWindow = !_databaseLoading && _databaseLoadIssue == null &&
+        databaseCurrency(_nasrCycle, DateTime.now()) == DatabaseCurrency.withinCycle;
+    final color = inWindow ? Colors.white70 : Colors.amberAccent;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: const Color(0xEE0A0F14),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        '$_databaseStatus${_nasrCycle == null ? '' : ' • $_nasrCycle'}',
+        style: TextStyle(fontSize: 10.5, color: color, fontWeight: FontWeight.w600),
+      ),
+    );
+  }
+
   Widget _catPill(Waypoint w) {
     final wx = _weatherFor(w);
     final c = _catColor(w, wx);
-    final isStale = !w.isVor && wx.freshness == WxFreshness.stale;
-    final label = w.isVor
-        ? 'VOR'
-        : isStale
-            ? '${wx.fltCat ?? 'N/A'} • STALE'
-            : (wx.fltCat ?? 'N/A');
+    final label = w.isVor ? 'VOR'
+        : wx.freshness == WxFreshness.current ? (wx.fltCat ?? 'N/A')
+        : wx.freshness == WxFreshness.unavailable ? 'N/A'
+        : _freshnessText(wx.freshness);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
       decoration: BoxDecoration(
@@ -1653,7 +1593,7 @@ class _MapScreenState extends State<MapScreen> {
                 borderRadius: BorderRadius.circular(6),
               ),
               child: Text(
-                'WX refresh failed: $_lastWxError (showing cached data if available)',
+                'WX refresh: $_lastWxError; failed stations may show cached observations.',
                 style: const TextStyle(fontSize: 10, color: Colors.redAccent),
               ),
             ),
@@ -2103,8 +2043,11 @@ class _MapScreenState extends State<MapScreen> {
                     Navigator.pop(context);
                   },
                 ),
+                const Divider(),
+                Text(_databaseStatus, style: const TextStyle(color: Colors.amberAccent)),
+                const Text('Based on the bundled cycle date only. Verify official FAA data before flight.',
+                    style: TextStyle(fontSize: 11, color: Colors.white70)),
                 if (_availablePacks.isNotEmpty) ...[
-                  const Divider(),
                   Text(
                     'DATABASES / REGIONS${_nasrCycle != null ? ' (FAA $_nasrCycle)' : ''}',
                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white54),
