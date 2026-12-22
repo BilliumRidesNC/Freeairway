@@ -12,6 +12,7 @@ import 'models/chart_pack.dart';
 import 'models/airspace_pack.dart';
 import 'models/route_airspace.dart';
 import 'models/navigation.dart';
+import 'models/wind_navigation.dart';
 import 'models/station_weather.dart';
 import 'services/metar_service.dart';
 import 'widgets/map_overlays.dart';
@@ -450,6 +451,8 @@ class _MapScreenState extends State<MapScreen> {
 
   double? _ktas = 100;
   double? _gph = 5.0;
+  String _windDirection = '', _windSpeed = '', _windSourceNote = '';
+  DateTime? _windEditedUtc; // Entry time, never a weather validity timestamp.
 
   @override
   void initState() {
@@ -1567,7 +1570,7 @@ class _MapScreenState extends State<MapScreen> {
                   const SizedBox(width: 14),
                   _stat('ETE STILL', totalHours != null ? formatEte(totalHours) : '—'),
                   const SizedBox(width: 14),
-                  _stat('FUEL EST.', totalFuel != null ? '${totalFuel.toStringAsFixed(1)} gal' : '—'),
+                  _stat('FUEL STILL', totalFuel != null ? '${totalFuel.toStringAsFixed(1)} gal' : '—'),
                   const Spacer(),
                   if (diffs.isNotEmpty)
                     Container(
@@ -1879,8 +1882,100 @@ class _MapScreenState extends State<MapScreen> {
     ]);
   }
 
+  Widget _buildWindInputs(ManualWind? wind, WindRouteTotals totals) {
+    final edited = _windEditedUtc;
+    final empty = _windDirection.trim().isEmpty && _windSpeed.trim().isEmpty;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const Text('MANUAL CRUISE WIND • GROUND TEST',
+          style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white70)),
+      const SizedBox(height: 6),
+      Row(children: [
+        Expanded(child: TextFormField(
+          key: const ValueKey('wind-direction'),
+          initialValue: _windDirection,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: const InputDecoration(labelText: 'Wind FROM (°T)', isDense: true,
+              border: OutlineInputBorder()),
+          onChanged: (value) => setState(() {
+            _windDirection = value;
+            _windEditedUtc = DateTime.now().toUtc();
+          }),
+        )),
+        const SizedBox(width: 10),
+        Expanded(child: TextFormField(
+          key: const ValueKey('wind-speed'),
+          initialValue: _windSpeed,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: const InputDecoration(labelText: 'Wind speed (kt)', isDense: true,
+              border: OutlineInputBorder()),
+          onChanged: (value) => setState(() {
+            _windSpeed = value;
+            _windEditedUtc = DateTime.now().toUtc();
+          }),
+        )),
+      ]),
+      const SizedBox(height: 5),
+      Text(empty ? 'Not entered — wind estimates unavailable.'
+          : wind == null ? 'Enter direction 0–360° true and nonnegative speed; explicit 0 kt permits blank direction.'
+          : 'Manual wind applied to every leg. Session only.',
+          style: TextStyle(fontSize: 10.5, color: wind == null ? Colors.amberAccent : Colors.white70)),
+      const SizedBox(height: 6),
+      TextFormField(
+        key: const ValueKey('wind-source-note'),
+        initialValue: _windSourceNote,
+        decoration: const InputDecoration(labelText: 'Wind source / valid time (optional)',
+            isDense: true, border: OutlineInputBorder()),
+        onChanged: (value) => setState(() => _windSourceNote = value),
+      ),
+      const SizedBox(height: 4),
+      Text('Source: manual, unverified • Weather currency unknown'
+          '${edited == null ? "" : "\nValues last edited: ${edited.toIso8601String().substring(0,16).replaceFirst("T"," ")} UTC"}',
+          style: const TextStyle(fontSize: 10.5, color: Colors.amberAccent)),
+      const Text('No automatic winds aloft or surface METAR substitution. Constant wind and initial true course per leg; no magnetic correction, gust, climb, descent, taxi or reserve.',
+          style: TextStyle(fontSize: 10.5, color: Colors.white60)),
+      if (wind != null && _route.length >= 2) ...[
+        const SizedBox(height: 6),
+        Wrap(spacing: 14, runSpacing: 5, children: [
+          _stat('ROUTE ETE WIND', totals.hours == null ? '—' : formatEte(totals.hours!)),
+          _stat('ROUTE FUEL WIND', totals.cruiseFuelGal == null ? '—' : '${totals.cruiseFuelGal!.toStringAsFixed(1)} gal'),
+        ]),
+        if (totals.hours == null || totals.cruiseFuelGal == null)
+          const Text('A complete route total requires a valid estimate on every leg. No partial total or still-air substitution.',
+              style: TextStyle(fontSize: 10.5, color: Colors.amberAccent)),
+      ],
+    ]);
+  }
+
+  Widget _buildWindLeg(WindLegEstimate leg) {
+    final triangle = leg.triangle;
+    if (triangle == null) {
+      return const Text('Wind estimate unavailable: invalid course/TAS or no supported forward solution.',
+          style: TextStyle(fontSize: 10.5, color: Colors.amberAccent));
+    }
+    final wca = triangle.correctionDegrees;
+    final correction = wca.abs() < 0.05 ? '0.0°'
+        : '${wca.abs().toStringAsFixed(1)}° ${wca < 0 ? "L" : "R"}';
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const SizedBox(height: 6),
+      const Text('MANUAL WIND ESTIMATE', style: TextStyle(fontSize: 10.5, color: Colors.cyanAccent)),
+      Wrap(spacing: 14, runSpacing: 5, children: [
+        _stat('WCA', correction),
+        _stat('TRUE HDG', '${(triangle.trueHeading.round()%360).toString().padLeft(3,"0")}°T'),
+        _stat('GS EST.', '${triangle.groundSpeedKt.toStringAsFixed(1)} kt'),
+        _stat('ETE WIND', leg.hours == null ? '—' : formatEte(leg.hours!)),
+        _stat('FUEL WIND', leg.cruiseFuelGal == null ? '—' : '${leg.cruiseFuelGal!.toStringAsFixed(1)} gal'),
+      ]),
+    ]);
+  }
+
   Widget _buildNavLogTab() {
     final valid = validPerformance(_ktas, _gph);
+    final wind = ManualWind.parse(_windDirection, _windSpeed);
+    final windLegs = [
+      for (var i=1; i<_route.length; i++)
+        estimateWindLeg(_route[i-1].pos, _route[i].pos, _ktas, _gph, wind),
+    ];
+    final windTotals = sumWindLegs(windLegs);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1925,7 +2020,7 @@ class _MapScreenState extends State<MapScreen> {
         const SizedBox(height: 6),
         Text(
           valid
-              ? 'Initial true course (°T), spherical distance. Still-air cruise estimates only; no wind, magnetic correction, taxi, climb or reserves. Tap a leg to highlight.'
+              ? 'Initial true course (°T), spherical distance. Still-air estimates and saved comparisons exclude wind, magnetic correction, taxi, climb and reserves. Tap a leg to highlight.'
               : 'Enter valid finite numbers > 0 for KTAS and GPH to calculate ETE/fuel.',
           style: TextStyle(
             fontSize: 10.5,
@@ -1933,6 +2028,8 @@ class _MapScreenState extends State<MapScreen> {
           ),
         ),
         const SizedBox(height: 8),
+        _buildWindInputs(wind, windTotals),
+        const Divider(height: 16),
         const Text('ROUTE AIRSPACE REVIEW • GROUND TEST',
             style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white70)),
         const SizedBox(height: 6),
@@ -2008,12 +2105,13 @@ class _MapScreenState extends State<MapScreen> {
                           _stat('INIT COURSE', tc == null ? '—' : '${tc.toString().padLeft(3, '0')}°T'),
                           _stat('DIST', '${d.toStringAsFixed(1)} NM'),
                           _stat('ETE STILL', h == null ? '—' : formatEte(h)),
-                          _stat('CRUISE FUEL', f == null ? '—' : '${f.toStringAsFixed(1)} gal'),
+                          _stat('FUEL STILL', f == null ? '—' : '${f.toStringAsFixed(1)} gal'),
                         ],
                       ),
                       if (valid && estimate == null)
                         const Text('Estimate unavailable: check performance inputs.',
                             style: TextStyle(color: Colors.amberAccent, fontSize: 10.5)),
+                      if (wind != null) _buildWindLeg(windLegs[i]),
                       _reviewForLeg(i),
                     ],
                   ),
