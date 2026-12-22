@@ -15,6 +15,8 @@ import 'models/airspace_pack.dart';
 import 'models/route_airspace.dart';
 import 'models/navigation.dart';
 import 'models/wind_navigation.dart';
+import 'models/aircraft_fuel.dart';
+import 'widgets/aircraft_fuel_widgets.dart';
 import 'models/station_weather.dart';
 import 'services/metar_service.dart';
 import 'widgets/map_overlays.dart';
@@ -396,7 +398,7 @@ class MapScreen extends StatefulWidget {
   State<MapScreen> createState() => _MapScreenState();
 }
 
-enum _SheetTab { route, navlog, airport }
+enum _SheetTab { route, navlog, fuel, airport }
 
 class _MapScreenState extends State<MapScreen> {
   final MapController _mapCtrl = MapController();
@@ -407,6 +409,14 @@ class _MapScreenState extends State<MapScreen> {
   static const _kSnapKey = 'freeairway_snapshot_v1';
   static const _kKtasKey = 'freeairway_ktas_v1';
   static const _kGphKey = 'freeairway_gph_v1';
+  static const _kCruiseSettingsKey = 'freeairway_cruise_settings_v2';
+  static const _kAircraftBookKey = 'freeairway_aircraft_book_v1';
+  AircraftBook _aircraftBook = AircraftBook.empty();
+  bool _aircraftLoadFailed = true, _aircraftSaveFailed = false;
+  Future<void> _aircraftSaveQueue = Future<void>.value();
+  String _departureFuel = ''; // Session only; never assume full tanks.
+  int _departureRevision = 0;
+  bool _fuelUsesWind = false; // Session only, explicit choice.
   static const _kEnabledStatesKey = 'freeairway_enabled_states_v1';
   static const _kAirportVisibilityKey = 'freeairway_airport_visibility_v1';
   AirportVisibility _airportVisibility = AirportVisibility.defaults();
@@ -621,6 +631,27 @@ class _MapScreenState extends State<MapScreen> {
     final snapRaw = await _prefs.getString(_kSnapKey);
     final ktas = await _prefs.getDouble(_kKtasKey);
     final gph = await _prefs.getDouble(_kGphKey);
+    double? loadedTas = ktas != null && ktas.isFinite && ktas > 0 ? ktas : _ktas;
+    double? loadedGph = gph != null && gph.isFinite && gph > 0 ? gph : _gph;
+    try {
+      final raw = await _prefs.getString(_kCruiseSettingsKey);
+      if (raw != null) {
+        final data = jsonDecode(raw) as Map<String, dynamic>;
+        final tas = data['ktas'];
+        final rate = data['gph'];
+        loadedTas = tas is num && tas.isFinite && tas > 0 ? tas.toDouble() : null;
+        loadedGph = rate is num && rate.isFinite && rate > 0 ? rate.toDouble() : null;
+      }
+    } catch (_) { loadedTas = null; loadedGph = null; }
+    AircraftBook aircraftBook = AircraftBook.empty();
+    bool aircraftLoadFailed = false;
+    try {
+      final raw = await _prefs.getString(_kAircraftBookKey);
+      if (raw != null) {
+        final parsed = AircraftBook.fromJson(jsonDecode(raw));
+        if (parsed == null) { aircraftLoadFailed = true; } else { aircraftBook = parsed; }
+      }
+    } catch (_) { aircraftLoadFailed = true; }
     AirportVisibility visibility = AirportVisibility.defaults();
     try {
       final raw = await _prefs.getString(_kAirportVisibilityKey);
@@ -652,8 +683,10 @@ class _MapScreenState extends State<MapScreen> {
           _snapshot = null;
         }
       }
-      if (ktas != null && ktas.isFinite && ktas > 0) _ktas = ktas;
-      if (gph != null && gph.isFinite && gph > 0) _gph = gph;
+      _ktas = loadedTas;
+      _gph = loadedGph;
+      _aircraftBook = aircraftBook;
+      _aircraftLoadFailed = aircraftLoadFailed;
     });
   }
 
@@ -688,6 +721,7 @@ class _MapScreenState extends State<MapScreen> {
             await _prefs.remove(_kSnapKey);
           }
         }
+        await _prefs.setString(_kCruiseSettingsKey, jsonEncode({'ktas': ktas, 'gph': gph}));
         if (ktas != null) await _prefs.setDouble(_kKtasKey, ktas);
         if (gph != null) await _prefs.setDouble(_kGphKey, gph);
         if (mounted && _saveFailed) setState(() => _saveFailed = false);
@@ -1654,7 +1688,9 @@ class _MapScreenState extends State<MapScreen> {
                 const SizedBox(width: 6),
                 _tabButton('NAVLOG', _SheetTab.navlog),
                 const SizedBox(width: 6),
-                _tabButton('AIRPORT', _SheetTab.airport),
+                _tabButton('FUEL', _SheetTab.fuel),
+                 const SizedBox(width: 6),
+                 _tabButton('AIRPORT', _SheetTab.airport),
               ],
             ),
             const Divider(height: 14),
@@ -1664,7 +1700,9 @@ class _MapScreenState extends State<MapScreen> {
                     ? _buildRouteTab(totalNm, totalFuel, diffs)
                     : _activeTab == _SheetTab.navlog
                         ? _buildNavLogTab()
-                        : _buildAirportTab(),
+                        : _activeTab == _SheetTab.fuel
+                            ? _buildFuelTab(totalNm)
+                            : _buildAirportTab(),
               ),
             ),
           ],
@@ -1995,6 +2033,161 @@ class _MapScreenState extends State<MapScreen> {
     ]);
   }
 
+  void _saveAircraftBook() {
+    if (_aircraftLoadFailed) return;
+    final raw = jsonEncode(_aircraftBook.toJson());
+    _aircraftSaveQueue = _aircraftSaveQueue.then((_) async {
+      try {
+        await _prefs.setString(_kAircraftBookKey, raw);
+        if (mounted && _aircraftSaveFailed) setState(() => _aircraftSaveFailed = false);
+      } catch (_) {
+        if (mounted) setState(() => _aircraftSaveFailed = true);
+      }
+    });
+  }
+
+  void _applyAircraftBook(AircraftBook book) {
+    if (_aircraftLoadFailed) return;
+    final aircraft = book.active;
+    setState(() {
+      _aircraftBook = book;
+      _departureFuel = '';
+      _departureRevision++;
+      if (aircraft != null) {
+        _ktas = aircraft.ktas;
+        _gph = aircraft.gph;
+      }
+    });
+    _saveAircraftBook();
+    if (aircraft != null) _persistState();
+  }
+
+  Future<void> _editAircraft(AircraftProfile? previous) async {
+    if (_aircraftLoadFailed) return;
+    var serial = DateTime.now().microsecondsSinceEpoch;
+    while (_aircraftBook.profiles.any((p) => p.id == 'aircraft-$serial')) { serial++; }
+    final profile = await showDialog<AircraftProfile>(
+      context: context,
+      builder: (_) => AircraftProfileDialog(previous: previous, newId: 'aircraft-$serial',
+        existingNames: _aircraftBook.profiles.where((p) => p.id != previous?.id).map((p) => p.name).toList()),
+    );
+    if (!mounted || profile == null) return;
+    _applyAircraftBook(_aircraftBook.save(profile));
+  }
+
+  Future<void> _deleteAircraft(AircraftProfile profile) async {
+    final accepted = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+      title: const Text('Delete aircraft profile?'),
+      content: Text('Remove ${profile.name}? Current route cruise inputs will be retained.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+        TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Delete')),
+      ],
+    ));
+    if (!mounted || accepted != true) return;
+    _applyAircraftBook(_aircraftBook.delete(profile.id));
+  }
+
+  Widget _buildFuelTab(double totalNm) {
+    final aircraft = _aircraftBook.active;
+    final routeValid = _route.length >= 2 && _routeRestoreError == null && totalNm > 0;
+    final still = routeValid ? estimateStillAir(totalNm, _ktas, _gph) : null;
+    final wind = ManualWind.parse(_windDirection, _windSpeed);
+    final windTotal = routeValid && _fuelUsesWind && wind != null ? sumWindLegs([
+      for (var i=1; i<_route.length; i++)
+        estimateWindLeg(_route[i-1].pos, _route[i].pos, _ktas, _gph, wind),
+    ]) : null;
+    final departure = parseFuelNumber(_departureFuel);
+    final departureInvalid = _departureFuel.trim().isNotEmpty &&
+      (departure == null || (aircraft != null && departure > aircraft.usableGal));
+    final plan = estimateFuelPlan(profile: aircraft,
+      cruiseFuelGal: _fuelUsesWind ? windTotal?.cruiseFuelGal : still?.cruiseFuelGal,
+      cruiseGph: _gph, departureGal: departureInvalid ? null : departure);
+    final overridden = aircraft != null && (_ktas != aircraft.ktas || _gph != aircraft.gph);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const Text('AIRCRAFT & FUEL • GROUND TEST', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+      const SizedBox(height: 5),
+      if (_aircraftLoadFailed)
+        const Text('Saved aircraft profiles could not be read. Editing is disabled to protect stored data.',
+          style: TextStyle(color: Colors.amberAccent))
+      else ...[
+        DropdownButton<String>(
+          isExpanded: true,
+          value: aircraft?.id,
+          hint: const Text('Select saved aircraft'),
+          items: [for (final p in _aircraftBook.profiles)
+            DropdownMenuItem(value: p.id, child: Text(p.name, overflow: TextOverflow.ellipsis))],
+          onChanged: _aircraftBook.profiles.isEmpty ? null : (id) {
+            if (id != _aircraftBook.activeId) _applyAircraftBook(_aircraftBook.select(id));
+          },
+        ),
+        Wrap(spacing: 6, runSpacing: 4, children: [
+          OutlinedButton.icon(onPressed: () => _editAircraft(null), icon: const Icon(Icons.add, size: 16),
+            label: const Text('New aircraft')),
+          if (aircraft != null) ...[
+            OutlinedButton(onPressed: () => _editAircraft(aircraft), child: const Text('Edit')),
+            OutlinedButton(onPressed: () => _deleteAircraft(aircraft), child: const Text('Delete')),
+            OutlinedButton(onPressed: () => _applyAircraftBook(_aircraftBook.select(null)),
+              child: const Text('Use custom cruise')),
+            if (overridden) OutlinedButton(onPressed: () => _applyAircraftBook(_aircraftBook),
+              child: const Text('Apply cruise defaults')),
+          ],
+        ]),
+        if (_aircraftSaveFailed)
+          TextButton(onPressed: _saveAircraftBook, child: const Text('Profile save failed — retry',
+            style: TextStyle(color: Colors.amberAccent))),
+      ],
+      if (aircraft == null)
+        const Text('Create or select a user-entered profile to calculate a fuel estimate. Existing navlog inputs are unchanged until you use a profile.',
+          style: TextStyle(fontSize: 11, color: Colors.white70))
+      else ...[
+        const SizedBox(height: 4),
+        Text('User-entered, unverified • ${aircraft.source.isEmpty ? "Source not recorded" : aircraft.source}',
+          style: const TextStyle(fontSize: 11, color: Colors.amberAccent)),
+        Text('Route cruise: ${_ktas?.toString() ?? "—"} KTAS / ${_gph?.toString() ?? "—"} US gal/hr'
+          '${overridden ? " • Navlog override" : " • Profile defaults"}',
+          style: const TextStyle(fontSize: 12)),
+        Text('Usable capacity: ${aircraft.usableGal} US gal • Reserve target: ${aircraft.reserveMinutes} min',
+          style: const TextStyle(fontSize: 11, color: Colors.white70)),
+        const Divider(),
+        const Text('CRUISE BASIS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+        DropdownButton<bool>(
+          isExpanded: true, value: _fuelUsesWind,
+          items: const [
+            DropdownMenuItem(value: false, child: Text('Still air — wind excluded')),
+            DropdownMenuItem(value: true, child: Text('Manual wind — unverified')),
+          ],
+          onChanged: (value) { if (value != null) setState(() => _fuelUsesWind = value); },
+        ),
+        if (_fuelUsesWind)
+          Text(wind == null ? 'Enter valid manual wind in NAVLOG. No still-air fallback.'
+            : 'Manual FROM ${wind.fromTrue.toStringAsFixed(0)}°T at ${wind.speedKt} kt • Currency unverified',
+            style: const TextStyle(fontSize: 11, color: Colors.amberAccent)),
+        TextFormField(
+          key: ValueKey('departure-fuel-$_departureRevision'), initialValue: _departureFuel,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: InputDecoration(labelText: 'Usable fuel before taxi (US gal)',
+            helperText: 'Session only • never assumed full',
+            errorText: departureInvalid ? 'Enter 0 to profile usable capacity' : null,
+            border: const OutlineInputBorder(), isDense: true),
+          onChanged: (value) => setState(() => _departureFuel = value),
+        ),
+        const SizedBox(height: 8),
+        if (plan != null)
+          FuelPlanSummary(plan: plan, reserveMinutes: aircraft.reserveMinutes)
+        else
+          const Text('Complete route and valid cruise estimate required. No partial or alternate-basis fuel total.',
+            style: TextStyle(color: Colors.amberAccent, fontSize: 12)),
+        if (departure == null || departureInvalid)
+          const Text('Enter measured/planned usable fuel to compare with the estimate. No fuel remaining or margin is assumed.',
+            style: TextStyle(fontSize: 11, color: Colors.white70)),
+        const Divider(),
+        const Text('One departure, one arrival; intermediate waypoints are not fuel stops. Full-route cruise plus explicit allowances; no modeled climb/descent, alternate, weight & balance, weather or regulatory compliance determination. Verify actual AFM/POH, measured fuel, official weather and requirements.',
+          style: TextStyle(fontSize: 11, color: Colors.amberAccent)),
+      ],
+    ]);
+  }
+
   Widget _buildNavLogTab() {
     final valid = validPerformance(_ktas, _gph);
     final wind = ManualWind.parse(_windDirection, _windSpeed);
@@ -2007,6 +2200,9 @@ class _MapScreenState extends State<MapScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const SizedBox(height: 6),
+        if (_aircraftBook.active != null)
+          Text('Aircraft: ${_aircraftBook.active!.name} • Cruise inputs editable for this route',
+            style: const TextStyle(fontSize: 11, color: Colors.white70)),
         Row(
           children: [
             Expanded(
