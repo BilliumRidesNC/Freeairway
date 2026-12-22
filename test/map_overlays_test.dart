@@ -3,6 +3,34 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:freeairway/widgets/map_overlays.dart';
 
 void main() {
+  testWidgets('airport and VOR symbol stay at the geographic marker center',
+      (tester) async {
+    const marker = Key('marker');
+    const symbol = Key('symbol');
+    const label = Key('label');
+    for (final size in [12.0, 14.0]) {
+      for (final showLabel in [false, true]) {
+        await tester.pumpWidget(MaterialApp(
+          home: Center(
+            child: SizedBox(
+              key: marker, width: 68, height: 52,
+              child: AnchoredWaypointMarker(
+                symbol: SizedBox(key: symbol, width: size, height: size),
+                label: showLabel ? const SizedBox(key: label, height: 14, width: 30) : null,
+              ),
+            ),
+          ),
+        ));
+        expect(tester.getCenter(find.byKey(symbol)),
+            tester.getCenter(find.byKey(marker)));
+        if (showLabel) {
+          expect(tester.getBottomLeft(find.byKey(label)).dy,
+              lessThan(tester.getTopLeft(find.byKey(symbol)).dy));
+        }
+      }
+    }
+  });
+
   testWidgets('controls maintain a gap below search at different header heights',
       (tester) async {
     const searchKey = Key('search');

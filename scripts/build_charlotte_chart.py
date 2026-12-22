@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Build a limited, pinned FAA Charlotte sectional preview for ground testing.
+
+No chart binaries are committed. Requires curl, GDAL CLI tools and Python 3.
+The rectangular NC sample is deliberately limited; it is not a whole chart
+or a certified neatline mask. The output uses XYZ Web Mercator tiles.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import zipfile
+
+SOURCE = "https://aeronav.faa.gov/visual/12-24-2026/sectional-files/Charlotte.zip"
+EFFECTIVE = "2026-12-24T09:01:00Z"
+EXPIRES = "2027-02-18T09:01:00Z"
+# west, south, east, north; central NC excerpt, not the entire sectional.
+BOUNDS = (-81.1, 35.1, -78.8, 36.0)
+ASSET_ROOT = Path("assets/charts")
+MAX_BYTES = 100 * 1024 * 1024
+
+def run(*args):
+    subprocess.run([str(a) for a in args], check=True)
+
+def info(path):
+    return json.loads(subprocess.check_output(["gdalinfo", "-json", str(path)]))
+
+def build(root, archive=None, review_dir=None):
+    root = Path(root).resolve()
+    with tempfile.TemporaryDirectory() as directory:
+        work = Path(directory)
+        zip_path = Path(archive).resolve() if archive else work / "Charlotte.zip"
+        if not archive:
+            run("curl", "--fail", "--location", "--retry", "3", "--max-time", "300",
+                "--output", zip_path, SOURCE)
+        with zip_path.open("rb") as source_file:
+            digest = hashlib.file_digest(source_file, "sha256").hexdigest()
+        with zipfile.ZipFile(zip_path) as z:
+            candidates = [n for n in z.namelist()
+                          if n.lower().endswith((".tif", ".tiff")) and "charlotte" in n.lower()]
+            if len(candidates) != 1:
+                raise ValueError("Expected exactly one Charlotte TIFF")
+            src = work / "source.tif"
+            with z.open(candidates[0]) as stream, src.open("wb") as dest:
+                shutil.copyfileobj(stream, dest)
+        metadata = info(src)
+        if not metadata.get("coordinateSystem") or not metadata.get("geoTransform"):
+            raise ValueError("Source TIFF is not georeferenced")
+        bands = metadata["bands"]
+        if len(bands) == 1 and bands[0].get("colorInterpretation") == "Palette":
+            rgb = work / "rgb.tif"
+            run("gdal_translate", "-expand", "rgb", "-co", "COMPRESS=DEFLATE", src, rgb)
+        elif [b.get("colorInterpretation") for b in bands[:3]] == ["Red", "Green", "Blue"]:
+            rgb = src
+        else:
+            raise ValueError("Unexpected chart color model")
+        warped = work / "mercator.tif"
+        run("gdalwarp", "-t_srs", "EPSG:3857", "-te_srs", "EPSG:4326",
+            "-te", *BOUNDS, "-tr", "38.2185141426", "38.2185141426",
+            "-r", "near", "-dstalpha", "-co", "COMPRESS=DEFLATE", rgb, warped)
+        # Fail if any part of our excerpt is outside the source raster.
+        alpha = json.loads(subprocess.check_output(["gdalinfo", "-json", "-stats", str(warped)]))["bands"][-1]
+        if alpha.get("colorInterpretation") != "Alpha" or alpha.get("minimum") != 255:
+            raise ValueError("Preview intersects missing source imagery")
+        tiles_dir = work / "tiles"
+        run("gdal2tiles.py", "--xyz", "-z", "7-12", "-w", "none",
+            "--processes=2", "--exclude", warped, tiles_dir)
+        pngs = sorted(p for p in tiles_dir.rglob("*.png") if
+                      re.fullmatch(r"(7|8|9|10|11|12)/\d+/\d+\.png",
+                                   p.relative_to(tiles_dir).as_posix()))
+        if not pngs or sum(p.stat().st_size for p in pngs) > MAX_BYTES:
+            raise ValueError("Chart pack missing or exceeds 100 MiB budget")
+        if {p.relative_to(tiles_dir).parts[0] for p in pngs} != set(map(str, range(7, 13))):
+            raise ValueError("Missing zoom levels")
+        asset_dir = root / ASSET_ROOT
+        target = asset_dir / "tiles"
+        if target.exists():
+            shutil.rmtree(target)
+        paths = []
+        for png in pngs:
+            relative = png.relative_to(tiles_dir)
+            dest = target / relative
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(png, dest)
+            paths.append(dest.relative_to(root).as_posix())
+        manifest = {"available": not bool(archive), "source": SOURCE if not archive else "synthetic-test-fixture", "effective": EFFECTIVE,
+                    "expires": EXPIRES, "bounds": BOUNDS, "sourceSha256": digest,
+                    "tiles": paths}
+        (asset_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+        pubspec = root / "pubspec.yaml"
+        text = pubspec.read_text().split("# GENERATED CHART TILE DIRECTORIES")[0].rstrip()
+        folders = sorted({str(Path(p).parent).replace("\\", "/") for p in paths})
+        pubspec.write_text(text + "\n    # GENERATED CHART TILE DIRECTORIES\n" +
+                           "".join(f"    - {d}/\n" for d in folders))
+        print(f"Built {len(paths)} chart tiles, {sum(p.stat().st_size for p in pngs):,} bytes; source SHA256 {digest}")
+        if review_dir:
+            from chart_ground_review import review
+            review(root, rgb, review_dir)
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--root", default=".")
+    parser.add_argument("--archive", help="Local test archive; output is intentionally disabled in app")
+    parser.add_argument("--review-dir", help="Generate real-chart ground review PNGs and JSON")
+    args = parser.parse_args()
+    build(args.root, args.archive, args.review_dir)

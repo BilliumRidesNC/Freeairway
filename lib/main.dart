@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'models/database_currency.dart';
+import 'models/chart_pack.dart';
 import 'models/navigation.dart';
 import 'models/station_weather.dart';
 import 'services/metar_service.dart';
@@ -424,7 +425,8 @@ class _MapScreenState extends State<MapScreen> {
   bool _tapToAdd = false;
   bool _sheetExpanded = false;
   _SheetTab _activeTab = _SheetTab.route;
-  String _basemap = 'street'; // street, sat
+  String _basemap = 'street'; // street, sat, sectional
+  ChartPack? _chartPack;
 
   final List<Waypoint> _route = [];
   Waypoint? _selected;
@@ -446,6 +448,7 @@ class _MapScreenState extends State<MapScreen> {
 
   Future<void> _initApp() async {
     try {
+      _chartPack = await ChartPack.load();
       await _loadRegionManifest();
       await _loadPersistedState();
     } catch (_) {
@@ -1171,10 +1174,20 @@ class _MapScreenState extends State<MapScreen> {
               },
             ),
             children: [
-              TileLayer(
-                urlTemplate: _tileUrl,
-                userAgentPackageName: 'com.billium.freeairway',
-              ),
+              if (_basemap == 'sectional' && _chartPack != null)
+                TileLayer(
+                  key: const ValueKey('sectional'),
+                  urlTemplate: 'assets/charts/tiles/{z}/{x}/{y}.png',
+                  tileProvider: ChartTileProvider(_chartPack!),
+                  minNativeZoom: 7,
+                  maxNativeZoom: 12,
+                )
+              else
+                TileLayer(
+                  key: ValueKey(_basemap),
+                  urlTemplate: _tileUrl,
+                  userAgentPackageName: 'com.billium.freeairway',
+                ),
               if (_route.length >= 2)
                 PolylineLayer(
                   polylines: [
@@ -1208,6 +1221,7 @@ class _MapScreenState extends State<MapScreen> {
                     point: w.pos,
                     width: 68,
                     height: 52,
+                    alignment: Alignment.center,
                     child: GestureDetector(
                       onTap: () {
                         if (_tapToAdd) {
@@ -1224,13 +1238,9 @@ class _MapScreenState extends State<MapScreen> {
                       child: Semantics(
                         label: isStale ? '${w.id} ${w.name} ${_freshnessText(wx.freshness).toLowerCase()} weather' : '${w.id} ${w.name}',
                         button: true,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
-                            if (displayLabel)
-                              Container(
-                                margin: const EdgeInsets.only(bottom: 3),
+                        child: AnchoredWaypointMarker(
+                          label: displayLabel
+                              ? Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
                                 decoration: BoxDecoration(
                                   color: inRoute ? const Color(0xFFFF2EE6) : const Color(0xCC0A0F14),
@@ -1245,8 +1255,8 @@ class _MapScreenState extends State<MapScreen> {
                                     color: Colors.white,
                                   ),
                                 ),
-                              ),
-                            Container(
+                              ) : null,
+                          symbol: Container(
                               width: w.isVor ? 14 : 12,
                               height: w.isVor ? 14 : 12,
                               decoration: BoxDecoration(
@@ -1258,7 +1268,6 @@ class _MapScreenState extends State<MapScreen> {
                                 shape: w.isVor ? BoxShape.rectangle : BoxShape.circle,
                               ),
                             ),
-                          ],
                         ),
                       ),
                     ),
@@ -1386,8 +1395,11 @@ class _MapScreenState extends State<MapScreen> {
                     borderRadius: BorderRadius.circular(6),
                   ),
                   child: Text(
-                    _basemap == 'sat' ? '© Esri World Imagery' : '© OpenStreetMap contributors',
-                    style: const TextStyle(fontSize: 9.5, color: Colors.white70),
+                    _basemap == 'sectional' && _chartPack != null
+                        ? _chartPack!.notice(DateTime.now().toUtc())
+                        : _basemap == 'sat' ? '© Esri World Imagery' : '© OpenStreetMap contributors',
+                    style: TextStyle(fontSize: 9.5,
+                        color: _basemap == 'sectional' ? Colors.amberAccent : Colors.white70),
                   ),
                 ),
                 if (_routeRestoreError != null || _saveFailed)
@@ -1983,6 +1995,19 @@ class _MapScreenState extends State<MapScreen> {
                       Navigator.pop(context);
                     },
                   ),
+                ListTile(
+                  title: const Text('FAA Charlotte sectional (preview)'),
+                  subtitle: Text(_chartPack?.notice(DateTime.now().toUtc()) ??
+                      'Chart pack not included in this build'),
+                  enabled: _chartPack != null,
+                  trailing: _basemap == 'sectional'
+                      ? const Icon(Icons.check, color: Color(0xFF00E5FF)) : null,
+                  onTap: _chartPack == null ? null : () {
+                    setState(() => _basemap = 'sectional');
+                    Navigator.pop(context);
+                    _mapCtrl.move(const LatLng(35.55, -79.95), 9.0);
+                  },
+                ),
                 const Divider(),
                 SwitchListTile(
                   title: const Text('Route-Only Map View'),
