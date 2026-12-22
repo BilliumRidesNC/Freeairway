@@ -76,6 +76,24 @@ class Waypoint {
       );
 }
 
+/// Restores every saved waypoint in its original order, or fails without
+/// returning a shortened route. The catalog may include disabled regions.
+List<Waypoint> restoreRoute(List<String> ids, Iterable<Waypoint> catalog) {
+  final byId = <String, List<Waypoint>>{};
+  for (final waypoint in catalog) {
+    byId.putIfAbsent(waypoint.id, () => []).add(waypoint);
+  }
+  final missing = ids.toSet().where((id) => !byId.containsKey(id)).toList();
+  final ambiguous = ids.toSet().where((id) => (byId[id]?.length ?? 0) > 1).toList();
+  if (missing.isNotEmpty || ambiguous.isNotEmpty) {
+    throw FormatException([
+      if (missing.isNotEmpty) 'Missing: ${missing.join(', ')}',
+      if (ambiguous.isNotEmpty) 'Ambiguous: ${ambiguous.join(', ')}',
+    ].join('; '));
+  }
+  return ids.map((id) => byId[id]!.single).toList();
+}
+
 enum WxFreshness { current, stale, unavailable, demo }
 
 class StationWeather {
@@ -464,6 +482,11 @@ class _MapScreenState extends State<MapScreen> {
   static const _kGphKey = 'freeairway_gph_v1';
   static const _kEnabledStatesKey = 'freeairway_enabled_states_v1';
 
+  bool _initializing = true;
+  String? _routeRestoreError;
+  bool _saveFailed = false;
+  Future<void> _saveQueue = Future<void>.value();
+
   String? _nasrCycle;
   List<RegionPack> _availablePacks = [];
   Set<String> _enabledStates = {'NC'};
@@ -497,9 +520,19 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   Future<void> _initApp() async {
-    await _loadRegionManifest();
-    await _loadPersistedState();
-    _fetchLiveMetars();
+    try {
+      await _loadRegionManifest();
+      await _loadPersistedState();
+    } catch (_) {
+      if (mounted) {
+        setState(() => _routeRestoreError = 'Saved state could not be read.');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _initializing = false);
+        _fetchLiveMetars();
+      }
+    }
   }
 
   @override
@@ -567,24 +600,47 @@ class _MapScreenState extends State<MapScreen> {
     await _reloadActivePacks(refreshWx: true);
   }
 
+  /// The enabled region filter is for discovery, not route restoration.
+  Future<List<Waypoint>> _restoreCatalog() async {
+    if (_availablePacks.isEmpty) return kWaypoints;
+    final catalog = <Waypoint>[];
+    for (final pack in _availablePacks) {
+      try {
+        final raw = await rootBundle.loadString('assets/data/${pack.file}');
+        final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        final items = (decoded['waypoints'] as List)
+            .map((e) => Waypoint.fromJson(e as Map<String, dynamic>))
+            .toList();
+        catalog.addAll(items);
+      } catch (_) {
+        // A waypoint from an unreadable pack must fail restoration rather
+        // than be silently replaced with legacy fallback coordinates.
+      }
+    }
+    return catalog;
+  }
+
   Future<void> _loadPersistedState() async {
     final routeIds = await _prefs.getStringList(_kRouteKey);
     final snapRaw = await _prefs.getString(_kSnapKey);
     final ktas = await _prefs.getDouble(_kKtasKey);
     final gph = await _prefs.getDouble(_kGphKey);
 
+    List<Waypoint> restored = [];
+    String? restoreError;
+    if (routeIds != null && routeIds.isNotEmpty) {
+      try {
+        restored = restoreRoute(routeIds, await _restoreCatalog());
+      } on FormatException catch (e) {
+        restoreError = e.message;
+      }
+    }
     if (!mounted) return;
     setState(() {
-      if (routeIds != null && routeIds.isNotEmpty) {
-        _route
-          ..clear()
-          ..addAll(
-            routeIds
-                .map((id) => _activeWaypoints.where((w) => w.id == id))
-                .where((m) => m.isNotEmpty)
-                .map((m) => m.first),
-          );
-      }
+      _routeRestoreError = restoreError;
+      _route
+        ..clear()
+        ..addAll(restored);
       if (snapRaw != null) {
         try {
           _snapshot = RouteSnapshot.fromJson(
@@ -599,22 +655,68 @@ class _MapScreenState extends State<MapScreen> {
     });
   }
 
-  Future<void> _persistState() async {
-    await _prefs.setStringList(_kRouteKey, _route.map((w) => w.id).toList());
-    if (_snapshot != null) {
-      await _prefs.setString(_kSnapKey, jsonEncode(_snapshot!.toJson()));
-    } else {
-      await _prefs.remove(_kSnapKey);
-    }
-    if (_ktas != null) {
-      await _prefs.setDouble(_kKtasKey, _ktas!);
-    }
-    if (_gph != null) {
-      await _prefs.setDouble(_kGphKey, _gph!);
-    }
+  Future<void> _persistState() {
+    // Capture values before queuing I/O. Rapid edits cannot overwrite a newer
+    // route with an earlier one, and a failed restore never overwrites storage.
+    final routeIds = _route.map((w) => w.id).toList();
+    final snapshot = _snapshot;
+    final ktas = _ktas;
+    final gph = _gph;
+    final canSaveRoute = _routeRestoreError == null;
+    _saveQueue = _saveQueue.then((_) async {
+      try {
+        if (canSaveRoute) {
+          await _prefs.setStringList(_kRouteKey, routeIds);
+          if (snapshot != null) {
+            await _prefs.setString(_kSnapKey, jsonEncode(snapshot.toJson()));
+          } else {
+            await _prefs.remove(_kSnapKey);
+          }
+        }
+        if (ktas != null) await _prefs.setDouble(_kKtasKey, ktas);
+        if (gph != null) await _prefs.setDouble(_kGphKey, gph);
+        if (mounted && _saveFailed) setState(() => _saveFailed = false);
+      } catch (_) {
+        if (mounted) setState(() => _saveFailed = true);
+      }
+    });
+    return _saveQueue;
+  }
+
+  bool _canEditRoute() {
+    if (_initializing) return false;
+    if (_routeRestoreError == null) return true;
+    setState(() {
+      _activeTab = _SheetTab.route;
+      _sheetExpanded = true;
+    });
+    return false;
+  }
+
+  Future<void> _discardUnrestoredRoute() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Discard saved route?'),
+        content: const Text('This removes the route and snapshot that could not be restored. This cannot be undone.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Discard')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() {
+      _routeRestoreError = null;
+      _route.clear();
+      _snapshot = null;
+      _highlightedLegIndex = null;
+    });
+    await _persistState();
   }
 
   void _addWaypointSafely(Waypoint w, {bool showSnack = false}) {
+    if (!_canEditRoute()) return;
     if (_route.isNotEmpty && _route.last.id == w.id) return;
     final insertIndex = _route.length;
     setState(() => _route.add(w));
@@ -691,7 +793,7 @@ class _MapScreenState extends State<MapScreen> {
 
   List<DiffItem> _computeDiffs(double totalNm, double? totalFuel) {
     final snap = _snapshot;
-    if (snap == null) return const [];
+    if (snap == null || _routeRestoreError != null) return const [];
     final diffs = <DiffItem>[];
 
     // 1. Compare route waypoint order directly (catches reversals & reorders)
@@ -967,12 +1069,18 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   void _loadSampleRoute() {
+    if (!_canEditRoute()) return;
     final matches = ['KHBI', 'KILM', 'KFFA']
         .map((id) => _activeWaypoints.where((w) => w.id == id))
         .where((m) => m.isNotEmpty)
         .map((m) => m.first)
         .toList();
-    if (matches.isEmpty) return;
+    if (matches.length != 3) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enable the North Carolina database to load the complete sample route.')),
+      );
+      return;
+    }
     setState(() {
       _route
         ..clear()
@@ -1155,13 +1263,15 @@ class _MapScreenState extends State<MapScreen> {
       totalNm += distNm(_route[i].pos, _route[i + 1].pos);
     }
     final validPerf = _validPerf;
-    final totalHours = validPerf ? totalNm / _ktas! : null;
+    final totalHours = validPerf && _route.length >= 2 && _routeRestoreError == null
+        ? totalNm / _ktas! : null;
     final totalFuel = totalHours != null ? totalHours * _gph! : null;
     final diffs = _computeDiffs(totalNm, totalFuel);
 
     final showAllLabels = _zoom >= 8.0;
     final nonRouteWaypoints = _activeWaypoints.where((w) => !_route.any((r) => r.id == w.id)).toList();
-    final routeWaypoints = _activeWaypoints.where((w) => _route.any((r) => r.id == w.id)).toList();
+    // Route markers must stay visible even when their region is disabled.
+    final routeWaypoints = <String, Waypoint>{for (final w in _route) w.id: w}.values.toList();
     final orderedWaypoints = _routeOnly
         ? routeWaypoints
         : [...nonRouteWaypoints, ...routeWaypoints];
@@ -1410,10 +1520,38 @@ class _MapScreenState extends State<MapScreen> {
                     style: const TextStyle(fontSize: 9.5, color: Colors.white70),
                   ),
                 ),
+                if (_routeRestoreError != null || _saveFailed)
+                  Material(
+                    color: const Color(0xFF473019),
+                    borderRadius: BorderRadius.circular(8),
+                    child: ListTile(
+                      dense: true,
+                      leading: const Icon(Icons.warning_amber, color: Colors.amberAccent),
+                      title: Text(_routeRestoreError != null
+                          ? 'Saved route could not be restored — tap to review'
+                          : 'Save failed — tap to retry'),
+                      onTap: () {
+                        if (_routeRestoreError != null) {
+                          _canEditRoute();
+                        } else {
+                          _persistState();
+                        }
+                      },
+                    ),
+                  ),
                 _buildUnifiedBottomSheet(totalNm, totalHours, totalFuel, diffs),
               ],
             ),
           ),
+          if (_initializing)
+            const Positioned.fill(
+              child: AbsorbPointer(
+                child: ColoredBox(
+                  color: Color(0xCC0A0F14),
+                  child: Center(child: CircularProgressIndicator()),
+                ),
+              ),
+            ),
         ],
       ),
     );
@@ -1467,11 +1605,11 @@ class _MapScreenState extends State<MapScreen> {
               padding: const EdgeInsets.symmetric(vertical: 4),
               child: Row(
                 children: [
-                  _stat('DIST', '${totalNm.toStringAsFixed(1)} NM'),
+                  _stat('DIST', _routeRestoreError != null || _route.length < 2 ? '—' : '${totalNm.toStringAsFixed(1)} NM'),
                   const SizedBox(width: 14),
-                  _stat('ETE', totalHours != null ? _formatEte(totalHours) : '—'),
+                  _stat('ETE STILL', totalHours != null ? _formatEte(totalHours) : '—'),
                   const SizedBox(width: 14),
-                  _stat('FUEL', totalFuel != null ? '${totalFuel.toStringAsFixed(1)} gal' : '—'),
+                  _stat('FUEL EST.', totalFuel != null ? '${totalFuel.toStringAsFixed(1)} gal' : '—'),
                   const Spacer(),
                   if (diffs.isNotEmpty)
                     Container(
@@ -1575,6 +1713,17 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   Widget _buildRouteTab(double totalNm, double? totalFuel, List<DiffItem> diffs) {
+    if (_routeRestoreError != null) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text('Saved route not restored', style: TextStyle(color: Colors.amberAccent, fontWeight: FontWeight.bold)),
+          Text(_routeRestoreError!),
+          const Text('The original saved route is retained. Restore the missing database records or explicitly discard the route before starting a new one.'),
+          TextButton(onPressed: _discardUnrestoredRoute, child: const Text('Discard saved route…')),
+        ],
+      );
+    }
     if (_route.isEmpty) {
       return Column(
         children: [
