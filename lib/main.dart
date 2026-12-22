@@ -1201,7 +1201,8 @@ class _MapScreenState extends State<MapScreen> {
                 ),
               if (_showAirspace && _airspacePack != null && _zoom >= _airspaceMinZoom)
                 PolylineLayer(
-                  simplificationTolerance: 0,
+                  // Display-only pixel simplification; point inspection uses full source rings.
+                  simplificationTolerance: 0.3,
                   polylines: _airspaceOutlines(),
                 ),
               if (_route.length >= 2)

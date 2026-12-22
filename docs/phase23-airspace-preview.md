@@ -14,7 +14,7 @@ box intersection [-84.5,33.5,-75,37] selected 20 B, 29 C, 30 D, 239 E
 records. The first preview deliberately omits E (special limit codes need
 separate handling) and all special-use airspace. Regional selection retains
 full original polygon and interior rings; it does not clip boundaries or
-simplify geometry. Shapes may extend beyond the envelope; coverage is not
+simplify the stored geometry. Rendering uses 0.3 pixel display-only simplification; detail queries retain full source rings. The bundled pack uses lossless gzip compression. Shapes may extend beyond the envelope; coverage is not
 complete outside it. No absence of a displayed outline implies unrestricted
 airspace. Below zoom 7 boundaries are hidden. No active status or clearance
 inference: consult FAA charts, NOTAMs and other official sources.

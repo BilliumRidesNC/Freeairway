@@ -2,6 +2,7 @@
 """Generate an offline B/C/D preview from audited FAA NAD83 shapes."""
 import argparse
 import hashlib
+import gzip
 import json
 from pathlib import Path
 import subprocess
@@ -109,16 +110,26 @@ def build(archive, output, *, pinned=True):
                 "effective": EFFECTIVE, "expires": EXPIRES, "bounds": BOUNDS,
                 "classCounts": dict(counts), "features": features}
         encoded = json.dumps(data, separators=(",", ":"), allow_nan=False)
-        if len(encoded.encode()) > 10 * 1024 * 1024:
-            raise ValueError("Preview exceeds 10 MiB budget")
+        raw = (encoded + "\n").encode()
+        compressed = gzip.compress(raw, compresslevel=9, mtime=0)
+        if len(raw) > 64 * 1024 * 1024 or len(compressed) > 12 * 1024 * 1024:
+            raise ValueError(f"Preview exceeds budget: {len(raw)} raw, {len(compressed)} compressed")
         output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text(encoded + "\n")
-        print(f"Class counts: {dict(counts)}; exclusions: {sum(f['exclusion'] for f in features)}; bytes: {len(encoded)}")
+        if output.suffix == ".gz":
+            output.write_bytes(compressed)
+        else:
+            output.write_bytes(raw)
+        def vertex_count(value):
+            if value and isinstance(value[0], (int, float)):
+                return 1
+            return sum(vertex_count(x) for x in value)
+        vertices = sum(vertex_count(f["geometry"]["coordinates"]) for f in features)
+        print(f"Class counts: {dict(counts)}; exclusions: {sum(f['exclusion'] for f in features)}; vertices: {vertices:,}; bytes: {len(raw):,} raw, {len(compressed):,} compressed")
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--archive", type=Path, help="Synthetic test only; disabled asset")
-    parser.add_argument("--output", type=Path, default=Path("assets/data/airspace_preview.json"))
+    parser.add_argument("--output", type=Path, default=Path("assets/data/airspace_preview.json.gz"))
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp:
         archive = args.archive or Path(temp) / "airspace.zip"

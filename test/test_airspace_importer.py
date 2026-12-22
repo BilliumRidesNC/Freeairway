@@ -1,4 +1,5 @@
 import json
+import gzip
 from pathlib import Path
 import sys
 import tempfile
@@ -46,6 +47,9 @@ class AirspaceImporterTest(unittest.TestCase):
             out = root / "preview.json"
             build(archive, out, pinned=False)
             data = json.loads(out.read_text())
+            compressed = root / "preview.json.gz"
+            build(archive, compressed, pinned=False)
+            self.assertEqual(json.loads(gzip.decompress(compressed.read_bytes())), data)
             self.assertFalse(data["available"])
             self.assertEqual(data["classCounts"], {"B":1})
             self.assertEqual(len(data["features"][0]["geometry"]["coordinates"]),2)

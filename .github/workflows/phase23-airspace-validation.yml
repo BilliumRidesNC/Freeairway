@@ -24,7 +24,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: FAA-regional-airspace-preview
-          path: assets/data/airspace_preview.json
+          path: assets/data/airspace_preview.json.gz
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:

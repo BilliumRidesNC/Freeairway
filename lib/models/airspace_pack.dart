@@ -1,4 +1,7 @@
 import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 
 import 'package:flutter/services.dart';
 import 'package:latlong2/latlong.dart';
@@ -14,8 +17,8 @@ class AirspacePack {
 
   static Future<AirspacePack?> load() async {
     try {
-      final raw = await rootBundle.loadString('assets/data/airspace_preview.json');
-      return AirspacePack.parse(raw);
+      final data = await rootBundle.load('assets/data/airspace_preview.json.gz');
+      return await compute(_decodeAirspacePack, data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
     } catch (_) {
       return null; // Fail closed if the optional asset is absent or malformed.
     }
@@ -122,3 +125,6 @@ class AirspaceFeature {
     return inside;
   }
 }
+
+AirspacePack _decodeAirspacePack(Uint8List compressed) =>
+    AirspacePack.parse(utf8.decode(gzip.decode(compressed)));
