@@ -8,7 +8,7 @@
       "count": 524,
       "airports": 511,
       "navaids": 13,
-      "sizeKb": 100.8
+      "sizeKb": 114.1
     },
     {
       "state": "SC",
@@ -16,7 +16,7 @@
       "count": 220,
       "airports": 209,
       "navaids": 11,
-      "sizeKb": 42.8
+      "sizeKb": 48.2
     },
     {
       "state": "VA",
@@ -24,7 +24,7 @@
       "count": 409,
       "airports": 394,
       "navaids": 15,
-      "sizeKb": 78.0
+      "sizeKb": 88.1
     }
   ]
 }
