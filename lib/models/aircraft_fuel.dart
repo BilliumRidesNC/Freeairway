@@ -1,11 +1,14 @@
+import 'aircraft_registration.dart';
+
 /// User-entered fuel planning assumptions, never aircraft performance data
 /// supplied or certified by the app. All volumes are US gallons.
 class AircraftProfile {
   final String id, name, source;
+  final AircraftRegistration? registration;
   final double ktas, gph, usableGal, taxiGal, extraClimbGal, otherGal, reserveMinutes;
 
   const AircraftProfile({
-    required this.id, required this.name, required this.source,
+    required this.id, required this.name, required this.source, this.registration,
     required this.ktas, required this.gph, required this.usableGal,
     required this.taxiGal, required this.extraClimbGal,
     required this.otherGal, required this.reserveMinutes,
@@ -19,6 +22,7 @@ class AircraftProfile {
 
   Map<String, Object> toJson() => {
     'id': id, 'name': name, 'source': source, 'ktas': ktas, 'gph': gph,
+    if (registration != null) 'registration': registration!.toJson(),
     'usableGal': usableGal, 'taxiGal': taxiGal, 'extraClimbGal': extraClimbGal,
     'otherGal': otherGal, 'reserveMinutes': reserveMinutes,
   };
@@ -26,7 +30,10 @@ class AircraftProfile {
   static AircraftProfile? fromJson(Object? raw) {
     if (raw is! Map) return null;
     try {
+      final registration = AircraftRegistration.fromJson(raw['registration']);
+      if (raw['registration'] != null && registration == null) return null;
       final p = AircraftProfile(
+        registration: registration,
         id: raw['id'] as String, name: raw['name'] as String,
         source: raw['source'] as String,
         ktas: (raw['ktas'] as num).toDouble(), gph: (raw['gph'] as num).toDouble(),

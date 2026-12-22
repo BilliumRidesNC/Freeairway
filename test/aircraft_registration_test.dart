@@ -1,0 +1,37 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:freeairway/models/aircraft_registration.dart';
+import 'package:freeairway/models/aircraft_fuel.dart';
+
+void main() {
+  Uint8List shard(Map<String, Object> records) => Uint8List.fromList(gzip.encode(utf8.encode(jsonEncode({
+    'version': 1, 'sourceDate': '2026-01-01', 'records': records,
+  }))));
+  test('strict US N-number normalization', () {
+    for (final tail in ['N1', 'N12345', 'N123AB', 'N1234A', 'N9Z']) {
+      expect(normalizeNNumber(' ${tail.toLowerCase()} '), tail);
+    }
+    for (final tail in ['123AB', 'N0', 'N12IO', 'N1234AB', 'N123456', 'NABC', 'N1A2', 'N1-2']) {
+      expect(normalizeNNumber(tail), isNull);
+    }
+  });
+  test('exact registry record, missing match, malformed record, saved identity', () {
+    final bytes = shard({'N123AB': ['TEST', 'MODEL', 'S1', '', '', '', '1000001']});
+    final match = decodeRegistryShard(('N123AB', bytes))!;
+    expect(match.model, 'MODEL');
+    expect(match.sourceDate, '2026-01-01');
+    expect(decodeRegistryShard(('N123AC', bytes)), isNull);
+    expect(() => decodeRegistryShard(('N123AB', shard({'N123AB': ['broken']}))), throwsFormatException);
+    final profile = AircraftProfile(id: 'p', name: 'test', source: 'pilot reference',
+      registration: match, ktas: 100, gph: 10, usableGal: 40, taxiGal: 0,
+      extraClimbGal: 0, otherGal: 0, reserveMinutes: 45);
+    final json = profile.toJson();
+    expect(AircraftProfile.fromJson(json)!.registration!.serial, 'S1');
+    json.remove('registration');
+    expect(AircraftProfile.fromJson(json)!.registration, isNull);
+    json['registration'] = {'tail': 'invalid'};
+    expect(AircraftProfile.fromJson(json), isNull);
+  });
+}
