@@ -3,11 +3,27 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:freeairway/widgets/aircraft_fuel_widgets.dart';
 import 'package:freeairway/models/aircraft_registration.dart';
 import 'package:freeairway/models/aircraft_fuel.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test('bundled real FAA registry shard yields exact identity', () async {
+    final bytes = await rootBundle.load('assets/data/aircraft_registry_1.json.gz');
+    final data = jsonDecode(utf8.decode(gzip.decode(bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes)))) as Map;
+    final records = data['records'] as Map;
+    final tail = records.keys.first as String;
+    final row = records[tail] as List;
+    final match = await lookupRegistry(tail);
+    expect(match, isNotNull);
+    expect(match!.tail, tail);
+    expect(match.manufacturer, row[0]);
+    expect(match.model, row[1]);
+    expect(match.serial, row[2]);
+    expect(match.sourceDate, data['sourceDate']);
+  });
   Uint8List shard(Map<String, Object> records) => Uint8List.fromList(gzip.encode(utf8.encode(jsonEncode({
     'version': 1, 'sourceDate': '2026-01-01', 'records': records,
   }))));

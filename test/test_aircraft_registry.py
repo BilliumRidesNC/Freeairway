@@ -14,9 +14,9 @@ class RegistryTest(unittest.TestCase):
             root = Path(directory)
             archive = root / "registry.zip"
             with zipfile.ZipFile(archive, "w") as z:
-                z.writestr("ACFTREF.txt", "CODE,MFR,MODEL\n1000001,TEST CO,MODEL X\n")
-                z.writestr("ENGINE.txt", "CODE,MFR,MODEL\n10001,ENGINE CO,ENGINE X\n")
-                z.writestr("MASTER.txt", "N-NUMBER,SERIAL NUMBER,MFR MDL CODE,ENG MFR MDL,YEAR MFR,STATUS CODE,NAME,STREET\n"
+                z.writestr("ACFTREF.txt", "\ufeffCODE,MFR,MODEL\n1000001,TEST CO,MODEL X\n")
+                z.writestr("ENGINE.txt", "\ufeffCODE,MFR,MODEL\n10001,ENGINE CO,ENGINE X\n")
+                z.writestr("MASTER.txt", "\ufeffN-NUMBER,SERIAL NUMBER,MFR MDL CODE,ENG MFR MDL,YEAR MFR,STATUS CODE,NAME,STREET\n"
                            "123AB,S1,1000001,10001,2001,V,PRIVATE NAME,PRIVATE STREET\n"
                            "123AC,S2,1000001,,0000,V,PRIVATE NAME,PRIVATE STREET\n"
                            "123AD,S3,1000001,10001,2001,R,PRIVATE NAME,PRIVATE STREET\n"
@@ -30,5 +30,8 @@ class RegistryTest(unittest.TestCase):
             self.assertEqual(records["N123AB"], ["TEST CO", "MODEL X", "S1", "2001", "ENGINE CO", "ENGINE X", "1000001"])
             self.assertEqual(records["N123AC"][3:6], ["", "", ""])
             self.assertEqual(set(records), {"N123AB", "N123AC"})
+            manifest = json.loads((root / "aircraft_registry_manifest.json").read_text())
+            self.assertEqual(manifest["recordCount"], 2)
+            self.assertEqual(manifest["shards"]["aircraft_registry_1.json.gz"]["records"], 2)
             with self.assertRaises(ValueError):
                 build(archive, root)

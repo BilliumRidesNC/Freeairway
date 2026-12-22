@@ -5,6 +5,7 @@ Only exact status V records with a resolved aircraft reference are included.
 import argparse
 import csv
 import gzip
+import hashlib
 import io
 import json
 import re
@@ -16,7 +17,7 @@ TAIL = re.compile(r"N[1-9](?:[0-9]{0,4}|[0-9]{0,3}[A-HJ-NP-Z]|[0-9]{0,2}[A-HJ-NP
 
 def rows(archive, filename, required):
     with archive.open(filename) as stream:
-        reader = csv.DictReader(io.TextIOWrapper(stream, encoding="latin-1", newline=""))
+        reader = csv.DictReader(io.TextIOWrapper(stream, encoding="utf-8-sig", newline=""))
         if not reader.fieldnames:
             raise ValueError(f"Missing header: {filename}")
         reader.fieldnames = [h.strip().upper() for h in reader.fieldnames]
@@ -72,11 +73,21 @@ def build(source, output, minimum=100000):
     if count < minimum or any(not shard for shard in shards.values()) and minimum >= 100000:
         raise ValueError(f"Registry coverage unexpectedly low: {count}")
     output.mkdir(parents=True, exist_ok=True)
+    manifest_shards = {}
     for digit, records in shards.items():
         payload = json.dumps({"version": 1, "sourceDate": date, "records": records},
                              ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode()
         target = output / f"aircraft_registry_{digit}.json.gz"
-        target.write_bytes(gzip.compress(payload, mtime=0))
+        compressed = gzip.compress(payload, mtime=0)
+        target.write_bytes(compressed)
+        manifest_shards[target.name] = {"sha256": hashlib.sha256(compressed).hexdigest(),
+                                         "records": len(records), "bytes": len(compressed)}
+    with open(source, "rb") as stream:
+        source_hash = hashlib.file_digest(stream, "sha256").hexdigest()
+    manifest = {"version": 1, "sourceDate": date, "sourceArchiveSha256": source_hash,
+                "recordCount": count, "shards": manifest_shards}
+    (output / "aircraft_registry_manifest.json").write_text(
+        json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(f"FAA registry file date {date}; {count} technical records; "
           f"{sum(p.stat().st_size for p in output.glob('aircraft_registry_*.json.gz'))} compressed bytes")
     return count

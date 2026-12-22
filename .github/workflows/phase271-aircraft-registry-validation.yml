@@ -16,6 +16,8 @@ jobs:
           python-version: '3.12'
       - name: Test registry importer
         run: python -m unittest discover -s test -p 'test_aircraft_registry.py' -v
+      - name: Validate pinned technical-only FAA registry snapshot
+        run: python scripts/validate_aircraft_registry_pack.py
       - name: Build pinned FAA airspace and chart packs
         run: |
           sudo apt-get update
@@ -45,11 +47,6 @@ jobs:
       - run: flutter pub get
       - run: flutter test
       - run: flutter analyze --no-fatal-infos
-      - name: Build technical-only offline registry pack (required for APK)
-        run: |
-          curl --fail --location --retry 3 --max-time 180 https://registry.faa.gov/database/ReleasableAircraft.zip -o "$RUNNER_TEMP/registry.zip"
-          python scripts/build_aircraft_registry.py "$RUNNER_TEMP/registry.zip"
-          rm "$RUNNER_TEMP/registry.zip"
       - name: Initialize Android project
         run: |
           flutter create . --org com.billium
@@ -64,6 +61,19 @@ jobs:
           printf '%s' "$ANDROID_DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > ~/.android/debug.keystore
           keytool -list -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey
       - run: flutter build apk --debug
+      - name: Verify registry assets are bundled byte-for-byte
+        run: |
+          python - <<'PY'
+          import hashlib, json, zipfile
+          from pathlib import Path
+          root = Path('assets/data')
+          manifest = json.loads((root / 'aircraft_registry_manifest.json').read_text())
+          with zipfile.ZipFile('build/app/outputs/flutter-apk/app-debug.apk') as apk:
+              for name, meta in manifest['shards'].items():
+                  payload = apk.read('assets/flutter_assets/assets/data/' + name)
+                  assert hashlib.sha256(payload).hexdigest() == meta['sha256'], name
+          print('All nine registry shards verified inside APK')
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: FreeAirway-Phase271-Aircraft-Registry-APK
