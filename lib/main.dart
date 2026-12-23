@@ -21,6 +21,7 @@ import 'widgets/aircraft_fuel_widgets.dart';
 import 'models/station_weather.dart';
 import 'services/metar_service.dart';
 import 'widgets/map_overlays.dart';
+import 'widgets/flight_weather_page.dart';
 import 'widgets/airspace_layer_controls.dart';
 
 void main() => runApp(const FreeAirwayApp());
@@ -1753,6 +1754,21 @@ class _MapScreenState extends State<MapScreen> {
     );
   }
 
+  void _openFlightWeather(List<Waypoint> waypoints) {
+    final stations = [
+      for (final w in waypoints)
+        WeatherWaypoint(w.id, w.isVor ? null : w.weatherId.toUpperCase()),
+    ];
+    final initial = <String, StationWeather>{
+      for (final w in waypoints.where((w) => !w.isVor))
+        w.weatherId.toUpperCase(): _weatherFor(w),
+    };
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => FlightWeatherPage(
+        waypoints: stations, demo: _demoMode, initial: initial),
+    ));
+  }
+
   Widget _buildRouteTab(double totalNm, double? totalFuel, List<DiffItem> diffs) {
     if (_routeRestoreError != null) {
       return Column(
@@ -1788,6 +1804,11 @@ class _MapScreenState extends State<MapScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        OutlinedButton.icon(
+          onPressed: () => _openFlightWeather(List.of(_route)),
+          icon: const Icon(Icons.cloud_outlined),
+          label: const Text('Route weather'),
+        ),
         if (diffs.isNotEmpty) ...[
           Container(
             margin: const EdgeInsets.only(bottom: 8),
@@ -2401,6 +2422,11 @@ class _MapScreenState extends State<MapScreen> {
         if (!w.isVor) ...[
           Text('Marker category: ${w.airportType.label} • Not runway suitability or access permission',
             style: const TextStyle(fontSize: 11, color: Colors.white70)),
+          OutlinedButton.icon(
+            onPressed: () => _openFlightWeather([w]),
+            icon: const Icon(Icons.cloud_outlined),
+            label: const Text('METAR / TAF / Winds aloft'),
+          ),
           const SizedBox(height: 8),
           if (wx.rawOb != null)
             Container(
