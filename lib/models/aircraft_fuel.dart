@@ -1,7 +1,7 @@
 import 'aircraft_registration.dart';
 
-/// User-entered fuel planning assumptions, never aircraft performance data
-/// supplied or certified by the app. All volumes are US gallons.
+/// Pilot-controlled planning assumptions (manual or reference-assisted), not
+/// certified or verified for the aircraft by the app. All volumes are US gallons.
 class AircraftProfile {
   final String id, name, source;
   final AircraftRegistration? registration;

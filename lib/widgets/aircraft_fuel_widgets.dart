@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 import '../models/aircraft_fuel.dart';
 import '../models/aircraft_registration.dart';
+import '../models/aircraft_performance_reference.dart';
 
-/// Explicitly creates/edits one pilot-entered aircraft, with no factory values.
+/// Creates/edits a pilot-controlled profile, with optional historical references.
 class AircraftProfileDialog extends StatefulWidget {
   final AircraftProfile? previous;
   final String newId;
@@ -20,6 +21,11 @@ class _AircraftProfileDialogState extends State<AircraftProfileDialog> {
   AircraftRegistration? _match;
   String? _lookupMessage;
   bool _looking = false;
+  AircraftPerformanceReference? _reference;
+  bool _referenceConfirmed = false;
+  String? _referenceMessage;
+  bool _copiedReference = false;
+  bool _copiedCapacity = false;
 
   Future<void> _findRegistration() async {
     final tail = normalizeNNumber(_tail.text);
@@ -47,6 +53,9 @@ class _AircraftProfileDialogState extends State<AircraftProfileDialog> {
     if (match == null) return;
     setState(() {
       _registration = match;
+      _reference = null;
+      _referenceConfirmed = false;
+      _referenceMessage = null;
       if (_name.text.trim().isEmpty) {
         final label = match.label;
         _name.text = label.length <= 80 ? label : match.tail;
@@ -64,8 +73,15 @@ class _AircraftProfileDialogState extends State<AircraftProfileDialog> {
         const Text('Saved FAA snapshot, not current configuration or airworthiness. Verify the aircraft and applicable POH.',
           style: TextStyle(fontSize: 11, color: Colors.amberAccent)),
         TextButton(onPressed: () => setState(() {
+          if (_copiedReference) {
+            _tas.clear(); _rate.clear(); _source.clear();
+            if (_copiedCapacity) _capacity.clear();
+            _copiedReference = false; _copiedCapacity = false;
+          }
+          if (_name.text == _registration!.label || _name.text == _registration!.tail) _name.clear();
           _registration = null; _match = null; _lookupMessage = null;
-        }), child: const Text('Remove registry link')),
+          _reference = null; _referenceConfirmed = false; _referenceMessage = null;
+        }), child: Text(_copiedReference ? 'Remove link and copied values' : 'Remove registry link')),
       ] else if (widget.previous == null) ...[
         TextField(controller: _tail, enabled: !_looking,
           textCapitalization: TextCapitalization.characters,
@@ -79,7 +95,7 @@ class _AircraftProfileDialogState extends State<AircraftProfileDialog> {
         if (_match != null) ...[
           Text(_match!.label, style: const TextStyle(fontWeight: FontWeight.bold)),
           Text(_match!.details, style: const TextStyle(fontSize: 12)),
-          const Text('Verify the aircraft identity and installed equipment independently. No performance values are supplied.',
+          const Text('Verify the aircraft identity and installed equipment independently. Registry identity alone does not supply performance values.',
             style: TextStyle(fontSize: 11, color: Colors.amberAccent)),
           FilledButton.tonal(onPressed: _useMatch, child: const Text('Use aircraft identity')),
         ],
@@ -87,6 +103,80 @@ class _AircraftProfileDialogState extends State<AircraftProfileDialog> {
       const SizedBox(height: 10),
     ],
   );
+  void _applyReference() {
+    final reference = _reference;
+    if (!_referenceConfirmed || reference == null || _registration == null ||
+        !reference.matches(_registration!)) return;
+    if ([_tas, _rate, _source].any((c) => c.text.trim().isNotEmpty)) {
+      setState(() => _referenceMessage =
+          'Existing cruise values or source notes were preserved. To use this reference, clear those three fields first.');
+      return;
+    }
+    setState(() {
+      _tas.text = reference.ktas.toString();
+      _rate.text = reference.gph.toString();
+      if (_capacity.text.trim().isEmpty && reference.usableGal != null) {
+        _capacity.text = reference.usableGal.toString();
+        _copiedCapacity = true;
+      }
+      _source.text = reference.sourceNote;
+      _copiedReference = true;
+      _referenceMessage = 'Reference copied to blank fields. Review the values below; other fields remain yours to complete.';
+      _referenceConfirmed = false;
+    });
+  }
+
+  Widget _performanceSection() {
+    final registration = _registration;
+    if (registration == null || widget.previous != null) return const SizedBox.shrink();
+    final references = AircraftPerformanceReference.forRegistration(registration);
+    if (references.isEmpty) return const Padding(
+      padding: EdgeInsets.only(bottom: 12),
+      child: Text('No matching performance reference yet. Enter values from your aircraft-specific AFM/POH.',
+        style: TextStyle(fontSize: 12)),
+    );
+    final selected = _reference;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const Text('Performance reference suggestions', style: TextStyle(fontWeight: FontWeight.bold)),
+      const Text('Historical published examples, not current aircraft-specific data. Select only after checking your own AFM/POH and supplements.',
+        style: TextStyle(fontSize: 12, color: Colors.amberAccent)),
+      for (final reference in references)
+        OutlinedButton(
+          key: ValueKey(reference.id),
+          onPressed: () => setState(() {
+            _reference = reference;
+            _referenceConfirmed = false;
+            _referenceMessage = null;
+          }),
+          child: Text('${selected == reference ? "✓ " : ""}${reference.label}'),
+        ),
+      if (selected != null) ...[
+        Text(selected.conditions, style: const TextStyle(fontSize: 12)),
+        Text(selected.usableGal == null
+            ? 'Usable capacity: enter from your aircraft documents.'
+            : 'Reference usable capacity: ${selected.usableGal} US gal; confirm tank configuration.',
+          style: const TextStyle(fontSize: 12)),
+        Text(selected.document, style: const TextStyle(fontSize: 12)),
+        SelectableText(selected.url, style: const TextStyle(fontSize: 11)),
+        CheckboxListTile(
+          contentPadding: EdgeInsets.zero,
+          value: _referenceConfirmed,
+          onChanged: (value) => setState(() => _referenceConfirmed = value ?? false),
+          title: const Text('I checked my aircraft’s current AFM/POH, supplements, equipment, fuel configuration and these conditions.',
+            style: TextStyle(fontSize: 12)),
+          controlAffinity: ListTileControlAffinity.leading,
+        ),
+        FilledButton.tonal(
+          onPressed: _referenceConfirmed ? _applyReference : null,
+          child: const Text('Apply reference to blank fields'),
+        ),
+        if (_referenceMessage != null)
+          Text(_referenceMessage!, style: const TextStyle(fontSize: 12)),
+      ],
+      const SizedBox(height: 12),
+    ]);
+  }
+
   late final _name = TextEditingController(text: widget.previous?.name ?? '');
   late final _source = TextEditingController(text: widget.previous?.source ?? '');
   late final _tas = TextEditingController(text: widget.previous?.ktas.toString() ?? '');
@@ -141,22 +231,23 @@ class _AircraftProfileDialogState extends State<AircraftProfileDialog> {
           style: TextStyle(color: Colors.amberAccent, fontSize: 12)),
         const SizedBox(height: 12),
         _registrationSection(),
+        _performanceSection(),
         TextFormField(controller: _name, maxLength: 80,
-          decoration: const InputDecoration(labelText: 'Aircraft name / registration', border: OutlineInputBorder()),
+          decoration: const InputDecoration(labelText: 'Aircraft name', border: OutlineInputBorder()),
           validator: (value) {
             if (value == null || value.trim().isEmpty || value.trim().length > 80) return 'Enter an aircraft name';
             if (widget.existingNames.any((name) => name.toLowerCase() == value.trim().toLowerCase())) return 'Choose a unique aircraft name';
             return null;
           }),
         TextFormField(controller: _source, maxLength: 160,
-          decoration: const InputDecoration(labelText: 'Performance source / notes (optional)', border: OutlineInputBorder())),
+          decoration: const InputDecoration(labelText: 'Source / notes (optional)', border: OutlineInputBorder())),
         _number(_tas, 'Cruise KTAS'),
         _number(_rate, 'Cruise US gal/hr'),
         _number(_capacity, 'Usable capacity (US gal)'),
-        _number(_taxi, 'Startup / taxi allowance (US gal)', allowZero: true),
-        _number(_climb, 'Extra climb allowance (US gal)', allowZero: true),
-        _number(_other, 'Other / contingency (US gal)', allowZero: true),
-        _number(_reserve, 'Chosen reserve (minutes)'),
+        _number(_taxi, 'Taxi / startup (US gal)', allowZero: true),
+        _number(_climb, 'Extra climb (US gal)', allowZero: true),
+        _number(_other, 'Other fuel (US gal)', allowZero: true),
+        _number(_reserve, 'Reserve (minutes)'),
         const Text('Extra climb is added to full-route cruise fuel. Enter explicit zero only where intended. '
           'Reserve is your stated target, not a regulatory minimum. Saving applies the cruise defaults to the current route.',
           style: TextStyle(fontSize: 11, color: Colors.white70)),
