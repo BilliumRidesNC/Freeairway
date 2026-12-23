@@ -39,7 +39,7 @@ def limit(row, side):
                    "ANI": "above, not including"}.get(desc, desc)
     return label + (f" • {description}" if description else "")
 
-def build(archive, output, *, pinned=True):
+def build(archive, output, *, pinned=True, bounds=BOUNDS, expected=EXPECTED):
     with archive.open("rb") as stream:
         sha = hashlib.file_digest(stream, "sha256").hexdigest()
     if pinned and sha != SHA256:
@@ -69,7 +69,7 @@ def build(archive, output, *, pinned=True):
         tx = osr.CoordinateTransformation(crs, wgs)
         features = []
         counts = Counter()
-        west, south, east, north = BOUNDS
+        west, south, east, north = bounds
         for feat in layer:
             row = feat.items()
             cls = clean(row["CLASS"])
@@ -104,10 +104,10 @@ def build(archive, output, *, pinned=True):
                              "geometry": json.loads(geom.ExportToJson()),
                              "sourceFields": {k: row[k] for k in sorted(REQUIRED)}})
             counts[cls] += 1
-        if not features or (pinned and dict(counts) != EXPECTED):
+        if not features or (pinned and dict(counts) != expected):
             raise ValueError(f"Unexpected regional class counts: {counts}")
         data = {"schema": 1, "available": pinned, "source": SOURCE, "sourceSha256": sha,
-                "effective": EFFECTIVE, "expires": EXPIRES, "bounds": BOUNDS,
+                "effective": EFFECTIVE, "expires": EXPIRES, "bounds": bounds,
                 "classCounts": dict(counts), "features": features}
         encoded = json.dumps(data, separators=(",", ":"), allow_nan=False)
         raw = (encoded + "\n").encode()

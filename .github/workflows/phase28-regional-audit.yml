@@ -1,0 +1,25 @@
+name: Phase 2.8 regional data audit
+on:
+  push:
+    branches: ['phase2/regional-data-expansion']
+    paths: ['scripts/build_regional_data.py', '.github/workflows/phase28-regional-audit.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install source geometry tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-gdal gdal-bin
+      - name: Generate and audit regional source
+        run: /usr/bin/python3 scripts/build_regional_data.py --output regional-review
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Phase28-regional-source-review
+          path: regional-review/
+          if-no-files-found: error

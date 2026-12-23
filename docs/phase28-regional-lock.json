@@ -1,0 +1,68 @@
+{
+  "cycle": "2026-12-24",
+  "bounds": [
+    -86,
+    30,
+    -74,
+    40
+  ],
+  "sha256": {
+    "APT": "986971fd334d2233df13be9879c1882584d2c7b18317ded4b8777b75897b3031",
+    "FRQ": "f77ee1233cc043c4d535f6d71d873e8b13b2f0dcd625df5be240b31a80762d13",
+    "NAV": "5497c81875e341db10b7eb611ecfe0398f299393917f2b9afb326e90ac92c842",
+    "airspace": "f1853fe928bb25df346d170d2fdcc1422aaacc58ba9e741e25285e12f349e61c"
+  },
+  "counts": {
+    "NC": {
+      "airports": 514,
+      "navaids": 12
+    },
+    "SC": {
+      "airports": 209,
+      "navaids": 11
+    },
+    "VA": {
+      "airports": 394,
+      "navaids": 15
+    },
+    "DC": {
+      "airports": 15,
+      "navaids": 1
+    },
+    "GA": {
+      "airports": 463,
+      "navaids": 12
+    }
+  },
+  "classCounts": {
+    "C": 60,
+    "D": 93,
+    "B": 65
+  },
+  "examples": {
+    "NC": [
+      "KCLT",
+      "KRDU"
+    ],
+    "SC": [
+      "KCAE",
+      "KCHS"
+    ],
+    "VA": [
+      "KCHO",
+      "KORF",
+      "KPHF",
+      "KRIC",
+      "KROA"
+    ],
+    "DC": [
+      "KDCA",
+      "KIAD"
+    ],
+    "GA": [
+      "KAGS",
+      "KATL",
+      "KSAV"
+    ]
+  }
+}

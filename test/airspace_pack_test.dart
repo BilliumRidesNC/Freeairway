@@ -29,14 +29,34 @@ void main() {
   test('generated FAA pack decodes and matches audited counts and control points', () {
     final raw = utf8.decode(gzip.decode(generated.readAsBytesSync()));
     final pack = AirspacePack.parse(raw);
-    expect(pack.features.length, 79);
-    for (final entry in {'B': 20, 'C': 29, 'D': 30}.entries) {
+    final expanded = pack.bounds[0] == -86.0;
+    final counts = expanded ? {'B': 65, 'C': 60, 'D': 93} : {'B': 20, 'C': 29, 'D': 30};
+    expect(pack.features.length, counts.values.reduce((a,b) => a+b));
+    for (final entry in counts.entries) {
       expect(pack.features.where((f) => f.airspaceClass == entry.key).length, entry.value);
     }
     expect(pack.at(const LatLng(35.214, -80.9431), {'B'}), isNotEmpty);
     expect(pack.at(const LatLng(36.0978, -79.9373), {'C'}), isNotEmpty);
     expect(pack.at(const LatLng(36.1337, -80.2220), {'D'}), isNotEmpty);
     expect(pack.at(const LatLng(35.3878, -80.7091), {'B','D'}).map((f) => f.airspaceClass).toSet(), {'B','D'});
+    if (expanded) {
+      expect(pack.bounds, [-86.0, 30.0, -74.0, 40.0]);
+      final required = {
+        'KIAD': ('DC', 'B'), 'KDCA': ('DC', 'B'), 'KATL': ('GA', 'B'),
+        'KRIC': ('VA', 'C'), 'KROA': ('VA', 'C'), 'KCHO': ('VA', 'D'),
+        'KPHF': ('VA', 'D'), 'KORF': ('VA', 'C'), 'KCHS': ('SC', 'C'),
+      };
+      for (final entry in required.entries) {
+        final (state, cls) = entry.value;
+        final doc = jsonDecode(File('assets/data/packs/$state.json').readAsStringSync()) as Map;
+        final row = (doc['waypoints'] as List).singleWhere((r) => r['id'] == entry.key) as Map;
+        final point = LatLng((row['lat'] as num).toDouble(), (row['lon'] as num).toDouble());
+        expect(pack.covers(point), isTrue, reason: entry.key);
+        expect(pack.at(point, {cls}).where((f) => !f.exclusion), isNotEmpty, reason: entry.key);
+      }
+      expect(pack.covers(const LatLng(41, -77)), isFalse);
+      expect(pack.at(const LatLng(41, -77), {'B','C','D'}), isEmpty);
+    }
   }, skip: !generated.existsSync());
   test('lon/lat, disjoint parts, holes and class filter', () {
     final pack = AirspacePack.parse(jsonEncode(fixture()));
