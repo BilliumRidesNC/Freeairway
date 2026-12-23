@@ -36,7 +36,7 @@ void main() {
     await tester.tap(find.text('Look up aircraft'));
     await tester.pumpAndSettle();
     expect(find.text('N123AB • TEST MODEL'), findsOneWidget);
-    final name = find.widgetWithText(TextFormField, 'Aircraft name / registration');
+    final name = find.widgetWithText(TextFormField, 'Aircraft name');
     expect(tester.widget<TextFormField>(name).controller!.text, isEmpty);
     await tester.ensureVisible(find.text('Use aircraft identity'));
     await tester.tap(find.text('Use aircraft identity'));
