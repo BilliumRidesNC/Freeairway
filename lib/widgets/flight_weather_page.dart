@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:url_launcher/url_launcher.dart';
 import '../models/station_weather.dart';
 import '../services/metar_service.dart';
 import '../services/flight_weather_service.dart';
@@ -15,8 +16,9 @@ class FlightWeatherPage extends StatefulWidget {
   final List<WeatherWaypoint> waypoints;
   final bool demo;
   final Map<String, StationWeather> initial;
+  final Future<bool> Function(Uri)? openExternal;
   const FlightWeatherPage({super.key, required this.waypoints,
-    required this.demo, required this.initial});
+    required this.demo, required this.initial, this.openExternal});
   @override
   State<FlightWeatherPage> createState() => _FlightWeatherPageState();
 }
@@ -25,10 +27,8 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
   late Map<String, StationWeather> _metars;
   Map<String, TerminalForecast> _tafs = {};
   bool _busy = false, _queried = false;
-  String? _error, _windError;
-  DateTime? _lastRequest, _lastWindRequest;
-  WindReference? _wind;
-  String _region = 'mia', _period = '06';
+  String? _error, _gfaError;
+  DateTime? _lastRequest;
   late final Timer _timer;
   Set<String> get _eligible => widget.waypoints
       .map((w) => w.station).whereType<String>().where(isWeatherStation).toSet();
@@ -81,22 +81,19 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
     }
   }
 
-  Future<void> _refreshWind() async {
-    if (_busy || widget.demo || _cooldown(_lastWindRequest)) return;
-    setState(() {
-      _busy = true;
-      _lastWindRequest = DateTime.now();
-      _wind = null;
-      _windError = null;
-    });
+  Future<void> _openGfa() async {
+    if (widget.demo) return;
+    setState(() => _gfaError = null);
     try {
-      final result = await fetchWindReference(_region, _period, _request);
-      if (mounted) setState(() => _wind = result);
+      final uri = Uri.https('aviationweather.gov', '/gfa/');
+      final opened = widget.openExternal != null
+          ? await widget.openExternal!(uri)
+          : await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (opened) return;
     } catch (_) {
-      if (mounted) setState(() => _windError = 'Wind table unavailable. Verify with NOAA AWC.');
-    } finally {
-      if (mounted) setState(() => _busy = false);
+      // The official reference remains visible for manual access.
     }
+    if (mounted) setState(() => _gfaError = 'Cannot open browser. Visit aviationweather.gov/gfa/ directly.');
   }
 
   String _time(DateTime? time) => time == null ? 'unknown' :
@@ -175,38 +172,17 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
         if (_error != null) Text(_error!, style: const TextStyle(color: Colors.amberAccent)),
         for (final waypoint in widget.waypoints) _station(waypoint, now),
         const Divider(),
-        const Text('Winds / temperatures aloft • FD reference',
+        const Text('Winds / temperatures aloft • NOAA GFA',
             style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
-        const Text('Raw low-level NOAA table. Select region and forecast cycle; inspect the product’s own VALID / FOR USE times. Retrieval time does not establish validity. No interpolation or automatic navlog input.'),
-        DropdownButton<String>(
-          value: _region, isExpanded: true,
-          items: const [
-            DropdownMenuItem(value: 'mia', child: Text('Southeast (MIA)')),
-            DropdownMenuItem(value: 'bos', child: Text('Northeast (BOS)')),
-          ],
-          onChanged: _busy ? null : (v) => setState(() {
-            _region = v!; _wind = null; _windError = null;
-          }),
+        const Text('NOAA discontinued the legacy U.S. FD wind tables after the NAM model retirement. Use the official graphical forecast for winds and temperature. Select the forecast time and altitude on NOAA’s site.'),
+        const Text('External reference only. Native wind forecasts and automatic navlog input are not available. Internet required.'),
+        OutlinedButton.icon(
+          onPressed: widget.demo ? null : _openGfa,
+          icon: const Icon(Icons.open_in_new),
+          label: Text(widget.demo ? 'Official winds disabled in demo mode' : 'Open NOAA graphical winds'),
         ),
-        DropdownButton<String>(
-          value: _period, isExpanded: true,
-          items: const [
-            DropdownMenuItem(value: '06', child: Text('06-hour forecast')),
-            DropdownMenuItem(value: '12', child: Text('12-hour forecast')),
-            DropdownMenuItem(value: '24', child: Text('24-hour forecast')),
-          ],
-          onChanged: _busy ? null : (v) => setState(() {
-            _period = v!; _wind = null; _windError = null;
-          }),
-        ),
-        OutlinedButton(onPressed: _busy || widget.demo || _cooldown(_lastWindRequest) ? null : _refreshWind,
-            child: Text(widget.demo ? 'Wind table disabled in demo mode' : _cooldown(_lastWindRequest) ? 'Fetch table (wait 60 sec)' : 'Fetch raw wind table')),
-        if (_windError != null) Text(_windError!, style: const TextStyle(color: Colors.amberAccent)),
-        if (_wind != null) ...[
-          Text('Retrieved ${_time(_wind!.retrieved)} • validity not evaluated',
-              style: const TextStyle(color: Colors.amberAccent)),
-          SingleChildScrollView(scrollDirection: Axis.horizontal, child: _raw(_wind!.raw)),
-        ],
+        const SelectableText('https://aviationweather.gov/gfa/'),
+        if (_gfaError != null) Text(_gfaError!, style: const TextStyle(color: Colors.amberAccent)),
       ])),
     );
   }

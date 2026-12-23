@@ -96,28 +96,3 @@ Future<TafResult> fetchTafs(Iterable<String> stationIds,
   }
 }
 
-class WindReference {
-  final String raw;
-  final DateTime retrieved;
-  const WindReference(this.raw, this.retrieved);
-}
-
-/// Raw official FD table only: no inference of station, altitude or validity.
-Future<WindReference> fetchWindReference(String region, String period,
-    Future<http.Response> Function(Uri) request) async {
-  if (!const {'bos', 'mia'}.contains(region) ||
-      !const {'06', '12', '24'}.contains(period)) {
-    throw ArgumentError('Unsupported wind table selection');
-  }
-  final result = await request(Uri.https('aviationweather.gov',
-      '/api/data/windtemp', {'region': region, 'level': 'low', 'fcst': period}))
-      .timeout(const Duration(seconds: 12));
-  final body = result.body.trim();
-  if (result.statusCode != 200 || body.length > 100000 ||
-      !RegExp(r'\bVALID\b', caseSensitive: false).hasMatch(body) ||
-      !RegExp(r'\bFT\b').hasMatch(body) ||
-      body.contains('<') || body.startsWith('{')) {
-    throw const FormatException('Wind table unavailable or unrecognized');
-  }
-  return WindReference(body, DateTime.now().toUtc());
-}

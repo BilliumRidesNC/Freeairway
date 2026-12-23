@@ -54,18 +54,6 @@ void main() {
     expect(empty.failed, false);
     expect(empty.reports, isEmpty);
   });
-  test('wind table is raw and selected parameters are exact', () async {
-    final result = await fetchWindReference('mia', '06', (uri) async {
-      expect(uri.path, '/api/data/windtemp');
-      expect(uri.queryParameters, {'region':'mia','level':'low','fcst':'06'});
-      return http.Response('VALID 230000Z FOR USE 222100-230600Z\nFT 3000 6000\nGSO 9900 2318+04', 200);
-    });
-    expect(result.raw, contains('9900'));
-    await expectLater(fetchWindReference('bos', '12', (_) async =>
-        http.Response('<html>error</html>', 200)), throwsFormatException);
-    await expectLater(fetchWindReference('mia', '99', (_) async =>
-        http.Response('', 204)), throwsArgumentError);
-  });
   test('station query limited and no query for non-ICAO IDs', () async {
     final result = await fetchTafs(['7NC9'], {}, (_) async => throw StateError('unexpected'));
     expect(result.reports, isEmpty);
