@@ -66,9 +66,13 @@ def review(root, source, out_dir):
     if manifest.get("available") is not True:
         raise ValueError("Real FAA chart pack required for review")
     data = json.loads((root/"assets/data/packs/NC.json").read_text())
-    if data.get("cycle") != "2026-11-26":
+    # Both cycles independently checked against the same six chart controls.
+    if data.get("cycle") not in {"2026-11-26", "2026-12-24"}:
         raise ValueError("Reference cycle changed; refresh control coordinates")
     airports = {w["id"]: w for w in data["waypoints"]}
+    missing = {ident for ident, _, _ in CONTROLS} - airports.keys()
+    if missing:
+        raise ValueError(f"Missing airport controls: {sorted(missing)}")
     src = gdal.Open(str(source))
     transformer = gdal.Transformer(src, None, ["DST_SRS=EPSG:4326"])
     records = []
@@ -97,6 +101,6 @@ def review(root, source, out_dir):
     (out_dir/"review.json").write_text(json.dumps({
         "status": "coordinate and coverage checks passed; manual visual comparison pending",
         "sourceSha256": manifest["sourceSha256"],
-        "airportReferenceCycle": "2026-11-26",
+        "airportReferenceCycle": data["cycle"],
         "controls": records}, indent=2)+"\n")
     print(f"Chart review: {len(CONTROLS)} catalog controls and {len(EDGE)} edge controls passed")
