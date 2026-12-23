@@ -159,7 +159,7 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
         _metars[id]?.freshnessAt(now) == WxFreshness.current).length;
     return Scaffold(
       appBar: AppBar(title: const Text('Flight weather')),
-      body: ListView(padding: const EdgeInsets.all(12), children: [
+      body: SafeArea(top: false, child: ListView(padding: const EdgeInsets.all(12), children: [
         const Text('GROUND TEST • NOAA Aviation Weather Center',
             style: TextStyle(color: Colors.amberAccent, fontWeight: FontWeight.bold)),
         const Text('Station observations and terminal forecasts only. Not a route corridor forecast, ETA forecast, complete weather briefing or flight safety determination.'),
@@ -200,14 +200,14 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
           }),
         ),
         OutlinedButton(onPressed: _busy || widget.demo || _cooldown(_lastWindRequest) ? null : _refreshWind,
-            child: Text(_cooldown(_lastWindRequest) ? 'Fetch table (wait 60 sec)' : 'Fetch raw wind table')),
+            child: Text(widget.demo ? 'Wind table disabled in demo mode' : _cooldown(_lastWindRequest) ? 'Fetch table (wait 60 sec)' : 'Fetch raw wind table')),
         if (_windError != null) Text(_windError!, style: const TextStyle(color: Colors.amberAccent)),
         if (_wind != null) ...[
           Text('Retrieved ${_time(_wind!.retrieved)} • validity not evaluated',
               style: const TextStyle(color: Colors.amberAccent)),
           SingleChildScrollView(scrollDirection: Axis.horizontal, child: _raw(_wind!.raw)),
         ],
-      ]),
+      ])),
     );
   }
 }
