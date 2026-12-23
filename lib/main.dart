@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'models/database_currency.dart';
+import 'models/region_selection.dart';
 import 'models/airport_visibility.dart';
 import 'widgets/airport_visibility_controls.dart';
 import 'models/chart_pack.dart';
@@ -453,6 +454,7 @@ class _MapScreenState extends State<MapScreen> {
   ChartPack? _chartPack;
   AirspacePack? _airspacePack;
   bool _showAirspace = false;
+  bool _airspaceViewportOutside = false;
   final Set<String> _airspaceClasses = {'B', 'C', 'D'};
   static const double _airspaceMinZoom = 7;
   double? _cruiseMsl; // Session preview only; no implied default or saved-plan altitude.
@@ -563,7 +565,7 @@ class _MapScreenState extends State<MapScreen> {
   Future<void> _reloadActivePacks({bool refreshWx = false}) async {
     if (!mounted) return;
     final generation = ++_packLoadGeneration;
-    final enabled = Set<String>.from(_enabledStates);
+    final enabled = effectiveRegionStates(_enabledStates, _availablePacks.map((p) => p.state));
     setState(() => _databaseLoading = true);
     final loaded = <Waypoint>[];
     final loadedIds = <String>{};
@@ -600,6 +602,7 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   Future<void> _toggleStatePack(String stateCode, bool enabled) async {
+    if (regionIsRequired(stateCode, _enabledStates, _availablePacks.map((p) => p.state))) return;
     setState(() {
       if (enabled) {
         _enabledStates.add(stateCode);
@@ -1267,8 +1270,17 @@ class _MapScreenState extends State<MapScreen> {
                 }
               },
               onPositionChanged: (pos, _) {
-                if ((pos.zoom - _zoom).abs() >= 0.25 && mounted) {
-                  setState(() => _zoom = pos.zoom);
+                final bounds = pos.visibleBounds;
+                final pack = _airspacePack;
+                final outside = pack != null &&
+                    (!pack.covers(bounds.southWest) || !pack.covers(bounds.northEast));
+                if (mounted && ((pos.zoom - _zoom).abs() >= 0.25 ||
+                    outside != _airspaceViewportOutside ||
+                    (pos.zoom >= _airspaceMinZoom) != (_zoom >= _airspaceMinZoom))) {
+                  setState(() {
+                    _zoom = pos.zoom;
+                    _airspaceViewportOutside = outside;
+                  });
                 }
               },
             ),
@@ -1569,11 +1581,14 @@ class _MapScreenState extends State<MapScreen> {
               ? _chartPack!.notice(now)
               : _basemap == 'sat' ? '© Esri World Imagery' : '© OpenStreetMap contributors',
             style: TextStyle(fontSize: 9.5, color: _basemap == 'sectional' ? Colors.amberAccent : Colors.white70)),
+          if (_showAirspace && _airspacePack == null)
+            const Text('Airspace unavailable — no coverage', style: TextStyle(fontSize: 10, color: Colors.amberAccent)),
           if (_showAirspace && _airspacePack != null)
             Text(
               '${_airspacePack!.notice(now)}\n'
               '${_zoom < _airspaceMinZoom ? "Zoom in to display boundaries" : "B/C/D only • Tap inside outlines"}\n'
-              'Outside regional coverage: incomplete\n'
+              '${_airspaceViewportOutside ? "VIEW EXTENDS BEYOND COVERAGE — incomplete" : "Outside outlined regional coverage: incomplete"}\n'
+              'Class E, special-use & SFRA/FRZ not shown\n'
               'Amber route: possible or unresolved preview overlap',
               style: const TextStyle(fontSize: 9.5, color: Colors.amberAccent)),
         ],
@@ -2274,7 +2289,7 @@ class _MapScreenState extends State<MapScreen> {
         const SizedBox(height: 4),
         Text(_airspacePack?.notice(DateTime.now().toUtc()) ?? 'Airspace data unavailable in this build.',
             style: const TextStyle(fontSize: 10.5, color: Colors.amberAccent)),
-        const Text('All regional B/C/D records, independent of class filters. Displayed straight map legs only; not geodesic, terrain, climb/descent, active status or clearance. Class E and special-use airspace excluded. Verify current FAA sources and NOTAMs. Enable airspace overlay to see amber portions.',
+        const Text('All regional B/C/D records, independent of class filters. Displayed straight map legs only; not geodesic, terrain, climb/descent, active status or clearance. Class E, special-use airspace and SFRA/FRZ excluded. Verify current FAA sources and NOTAMs. Enable airspace overlay to see amber portions.',
             style: TextStyle(fontSize: 10.5, color: Colors.white60)),
         if (_route.length >= 2 && _airspacePack != null && _routeReview == null)
           Text(_reviewFailed ? 'Airspace calculation unavailable.' : 'Reviewing route…',
@@ -2494,6 +2509,8 @@ class _MapScreenState extends State<MapScreen> {
   void _showAirspaceDetails(LatLng point) {
     final pack = _airspacePack;
     if (pack == null || !pack.covers(point)) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Outside available regional airspace coverage. Verify official FAA data.')));
       return; // No detail claims outside the regional preview.
     }
     final matches = pack.at(point, _airspaceClasses).toList();
@@ -2617,7 +2634,7 @@ class _MapScreenState extends State<MapScreen> {
                 ),
                 const Divider(),
                 Text(_databaseStatus, style: const TextStyle(color: Colors.amberAccent)),
-                const Text('Based on the bundled cycle date only. Verify official FAA data before flight.',
+                const Text('Airport regions affect airport/navaid discovery; airspace uses its separate regional envelope. DC accompanies VA. B/C/D only; Class E, special-use and Washington SFRA/FRZ not represented. Verify official FAA data before flight.',
                     style: TextStyle(fontSize: 11, color: Colors.white70)),
                 if (_availablePacks.isNotEmpty) ...[
                   Text(
@@ -2628,10 +2645,11 @@ class _MapScreenState extends State<MapScreen> {
                   for (final pack in _availablePacks)
                     SwitchListTile(
                       dense: true,
-                      title: Text('${pack.state} (${pack.count} waypoints)'),
-                      subtitle: Text('${pack.airports} airports • ${pack.navaids} VORs • ${pack.sizeKb} KB'),
-                      value: _enabledStates.contains(pack.state),
-                      onChanged: (v) {
+                      title: Text('${pack.state == "DC" ? "DC / Washington" : pack.state} (${pack.count} waypoints)'),
+                      subtitle: Text('${pack.airports} airports • ${pack.navaids} VORs • ${pack.sizeKb} KB'
+                        '${regionIsRequired(pack.state, _enabledStates, _availablePacks.map((p) => p.state)) ? " • Included with VA" : ""}'),
+                      value: effectiveRegionStates(_enabledStates, _availablePacks.map((p) => p.state)).contains(pack.state),
+                      onChanged: regionIsRequired(pack.state, _enabledStates, _availablePacks.map((p) => p.state)) ? null : (v) {
                         _toggleStatePack(pack.state, v);
                         Navigator.pop(context);
                       },
