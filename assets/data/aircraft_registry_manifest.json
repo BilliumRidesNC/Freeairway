@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "sourceDate": "2026-12-21",
+  "sourceArchiveSha256": "6eff0acad1321fe259b712bbd20ee780bcaf76b8a3b8afa90cd9b8dd36d6bb28",
+  "recordCount": 305302,
+  "shards": {
+    "aircraft_registry_1.json.gz": {
+      "sha256": "544c38a117658e04adb8fe289237b23fc974a47fc948c673f511438a5e7ed9c4",
+      "records": 38232,
+      "bytes": 730560
+    },
+    "aircraft_registry_2.json.gz": {
+      "sha256": "38287c57d8ac376899bbefdcf3955e48ec4d120365ec03dff6055488849e6961",
+      "records": 38545,
+      "bytes": 675533
+    },
+    "aircraft_registry_3.json.gz": {
+      "sha256": "8cddb807c03107a53f83f46be5f0432565a5680e1799e120cb93380e4b448198",
+      "records": 35330,
+      "bytes": 615797
+    },
+    "aircraft_registry_4.json.gz": {
+      "sha256": "8f866aa81ea3552ae57c3ca3941b8afb4bcde5349946f4ec7fe179bcc55aa893",
+      "records": 33304,
+      "bytes": 583168
+    },
+    "aircraft_registry_5.json.gz": {
+      "sha256": "5a05bdb1bfc44c75b761d12d309dc164d1c0500a86f6edf42980d72a55112aca",
+      "records": 32932,
+      "bytes": 565928
+    },
+    "aircraft_registry_6.json.gz": {
+      "sha256": "f421e695a8303713448109825dd17ef0adfeb11cf431a79cffdcb9b6270d4f42",
+      "records": 30526,
+      "bytes": 525719
+    },
+    "aircraft_registry_7.json.gz": {
+      "sha256": "dbf5628e37c0c8266f4968e553e644e5b56e55cf2b0c7089914a17173e723a3a",
+      "records": 33667,
+      "bytes": 559755
+    },
+    "aircraft_registry_8.json.gz": {
+      "sha256": "e18c93d414b9a61396cd0bc716e9878882fb4fbae9fdde46a83a6c9ac82a823a",
+      "records": 30915,
+      "bytes": 517179
+    },
+    "aircraft_registry_9.json.gz": {
+      "sha256": "e931ef4217df0b2279c154aa32fdaa5792ca28a4c3ab13ada1b195f0b406c944",
+      "records": 31851,
+      "bytes": 547706
+    }
+  }
+}

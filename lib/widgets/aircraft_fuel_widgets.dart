@@ -1,18 +1,92 @@
 import 'package:flutter/material.dart';
 import '../models/aircraft_fuel.dart';
+import '../models/aircraft_registration.dart';
 
 /// Explicitly creates/edits one pilot-entered aircraft, with no factory values.
 class AircraftProfileDialog extends StatefulWidget {
   final AircraftProfile? previous;
   final String newId;
   final List<String> existingNames;
-  const AircraftProfileDialog({super.key, this.previous, required this.newId, this.existingNames = const []});
+  final RegistrationLookup lookup;
+  const AircraftProfileDialog({super.key, this.previous, required this.newId, this.existingNames = const [], this.lookup = lookupRegistry});
   @override
   State<AircraftProfileDialog> createState() => _AircraftProfileDialogState();
 }
 
 class _AircraftProfileDialogState extends State<AircraftProfileDialog> {
   final _form = GlobalKey<FormState>();
+  final _tail = TextEditingController();
+  late AircraftRegistration? _registration = widget.previous?.registration;
+  AircraftRegistration? _match;
+  String? _lookupMessage;
+  bool _looking = false;
+
+  Future<void> _findRegistration() async {
+    final tail = normalizeNNumber(_tail.text);
+    if (tail == null) {
+      setState(() { _match = null; _lookupMessage = 'Enter a valid US N-number, including N.'; });
+      return;
+    }
+    setState(() { _looking = true; _match = null; _lookupMessage = null; });
+    try {
+      final result = await widget.lookup(tail);
+      if (!mounted) return;
+      setState(() {
+        _match = result?.tail == tail ? result : null;
+        _lookupMessage = _match == null ? 'No matching record in this FAA snapshot. Continue manually.' : null;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _lookupMessage = 'Registry pack unavailable. Continue manually.');
+    } finally {
+      if (mounted) setState(() => _looking = false);
+    }
+  }
+
+  void _useMatch() {
+    final match = _match;
+    if (match == null) return;
+    setState(() {
+      _registration = match;
+      if (_name.text.trim().isEmpty) {
+        final label = match.label;
+        _name.text = label.length <= 80 ? label : match.tail;
+      }
+      _match = null;
+      _lookupMessage = null;
+    });
+  }
+
+  Widget _registrationSection() => Column(
+    crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (_registration != null) ...[
+        Text(_registration!.label, style: const TextStyle(fontWeight: FontWeight.bold)),
+        Text(_registration!.details, style: const TextStyle(fontSize: 12)),
+        const Text('Saved FAA snapshot, not current configuration or airworthiness. Verify the aircraft and applicable POH.',
+          style: TextStyle(fontSize: 11, color: Colors.amberAccent)),
+        TextButton(onPressed: () => setState(() {
+          _registration = null; _match = null; _lookupMessage = null;
+        }), child: const Text('Remove registry link')),
+      ] else if (widget.previous == null) ...[
+        TextField(controller: _tail, enabled: !_looking,
+          textCapitalization: TextCapitalization.characters,
+          decoration: const InputDecoration(labelText: 'US N-number (optional)', hintText: 'Include N',
+            border: OutlineInputBorder()),
+          onChanged: (_) => setState(() { _match = null; _lookupMessage = null; })),
+        const SizedBox(height: 6),
+        OutlinedButton.icon(onPressed: _looking ? null : _findRegistration,
+          icon: const Icon(Icons.search), label: Text(_looking ? 'Looking up…' : 'Look up aircraft')),
+        if (_lookupMessage != null) Text(_lookupMessage!, style: const TextStyle(fontSize: 12)),
+        if (_match != null) ...[
+          Text(_match!.label, style: const TextStyle(fontWeight: FontWeight.bold)),
+          Text(_match!.details, style: const TextStyle(fontSize: 12)),
+          const Text('Verify the aircraft identity and installed equipment independently. No performance values are supplied.',
+            style: TextStyle(fontSize: 11, color: Colors.amberAccent)),
+          FilledButton.tonal(onPressed: _useMatch, child: const Text('Use aircraft identity')),
+        ],
+      ],
+      const SizedBox(height: 10),
+    ],
+  );
   late final _name = TextEditingController(text: widget.previous?.name ?? '');
   late final _source = TextEditingController(text: widget.previous?.source ?? '');
   late final _tas = TextEditingController(text: widget.previous?.ktas.toString() ?? '');
@@ -25,7 +99,7 @@ class _AircraftProfileDialogState extends State<AircraftProfileDialog> {
 
   @override
   void dispose() {
-    for (final c in [_name,_source,_tas,_rate,_capacity,_taxi,_climb,_other,_reserve]) {
+    for (final c in [_tail,_name,_source,_tas,_rate,_capacity,_taxi,_climb,_other,_reserve]) {
       c.dispose();
     }
     super.dispose();
@@ -49,7 +123,7 @@ class _AircraftProfileDialogState extends State<AircraftProfileDialog> {
     if (!_form.currentState!.validate()) return;
     final p = AircraftProfile(
       id: widget.previous?.id ?? widget.newId,
-      name: _name.text.trim(), source: _source.text.trim(),
+      name: _name.text.trim(), source: _source.text.trim(), registration: _registration,
       ktas: parseFuelNumber(_tas.text)!, gph: parseFuelNumber(_rate.text)!,
       usableGal: parseFuelNumber(_capacity.text)!, taxiGal: parseFuelNumber(_taxi.text)!,
       extraClimbGal: parseFuelNumber(_climb.text)!, otherGal: parseFuelNumber(_other.text)!,
@@ -66,6 +140,7 @@ class _AircraftProfileDialogState extends State<AircraftProfileDialog> {
         const Text('Ground test • Use aircraft-specific AFM/POH data. All fuel volumes are US gallons.',
           style: TextStyle(color: Colors.amberAccent, fontSize: 12)),
         const SizedBox(height: 12),
+        _registrationSection(),
         TextFormField(controller: _name, maxLength: 80,
           decoration: const InputDecoration(labelText: 'Aircraft name / registration', border: OutlineInputBorder()),
           validator: (value) {

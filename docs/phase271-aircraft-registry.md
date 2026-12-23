@@ -1,0 +1,19 @@
+# Phase 2.7.1 — Smart aircraft registration (ground-test preview)
+
+Phase 2.7 (PR #12) has merged; registration remains a draft ground-test preview until validation and owner approval.
+Identity lookup is not a performance profile service.
+
+Source:
+- FAA daily releasable aircraft registry: https://www.faa.gov/licenses_certificates/aircraft_certification/aircraft_registry/releasable_aircraft_download
+- Schema: https://registry.faa.gov/database/ardata.pdf
+
+After two HTTP 403 errors from the FAA download endpoint in CI, the owner downloaded the official archive and supplied it for local processing. The importer joins MASTER to ACFTREF and ENGINE and produces nine gzip JSON shards in assets/data. Current pinned source: FAA master member timestamp 2026-12-21, 305,302 technical records, 5,321,345 compressed bytes. The manifest records source archive SHA-256, shard hashes, bytes and record counts; CI validates structure and checks the actual APK contains byte-identical shards. The raw archive is never committed. CI builds reproducibly from the pinned pack rather than requiring the external archive download. Only status V, valid exact US registration syntax, unambiguous tails with resolved make/model and serial are included. Technical allowlist: N-number, aircraft make/model, serial, manufacture year if present, recorded engine make/model if present, FAA model code, master ZIP member date (file timestamp, not registration verification). No owner names, addresses, raw registry archive, performance data or user lookups are distributed or sent to a server. Coverage is intentionally conservative; absence is not a registration-status determination. The app reads one shard off the UI isolate; if missing/corrupt, manual entry remains available. No runtime network or paid API; the snapshot changes only after a reviewed replacement pack is committed and a new APK is built. No automatic refresh currently exists. For future updates obtain the new archive via the official FAA download page, run `python scripts/build_aircraft_registry.py /path/to/ReleasableAircraft.zip`, run `python scripts/validate_aircraft_registry_pack.py`, review the manifest and commit only generated shards and manifest. Never commit the raw archive. UTF-8 with BOM supported. Investigate an authorized reliable automated download separately. The FAA's current data may differ and tail numbers can be reassigned.
+
+Fuel > New aircraft > optional N-number > Look up aircraft > verify the result > Use aircraft identity. Only a blank aircraft name is populated; the complete identity and source date are saved separately. Pilot enters all performance numbers and notes manually. Existing profiles remain compatible; editing can remove a registry link without changing performance values. No overwrite of existing performance, no actual fuel assumption, no guessed performance. Future Phase 2.7.2 may add documented manufacturer templates, with exact configuration matching and explicit pilot review.
+
+Acceptance (ground test):
+- Enter a known tail from the FAA current inquiry; compare exact manufacturer, model, serial, year/engine where recorded, source date. Apply identity and see profile name filled; confirm performance remains blank.
+- Enter a malformed N-number and a known absent tail. Manual creation must remain available. A match must be explicitly applied; typing another tail before applying clears it.
+- Enter manual name before selecting identity; name is preserved. Confirm saved registration survives restart and edit; remove link and verify manual values unchanged.
+- Test airplane mode: lookup should work because the APK contains the pack. Test missing pack in development: clear unavailable message, manual entry.
+- Repeat Phase 2.7 fuel, navlog, chart/map ground-test regression checklist before merge.
