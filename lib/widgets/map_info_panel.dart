@@ -4,7 +4,8 @@ class MapInfoPanel extends StatefulWidget {
   final String summary;
   final Widget details;
   final VoidCallback? onCharts;
-  const MapInfoPanel({this.onCharts,super.key, required this.summary, required this.details});
+  final bool verifying;
+  const MapInfoPanel({this.verifying = false, this.onCharts,super.key, required this.summary, required this.details});
 
   @override
   State<MapInfoPanel> createState() => _MapInfoPanelState();
@@ -38,6 +39,11 @@ class _MapInfoPanelState extends State<MapInfoPanel> {
               constraints: const BoxConstraints(minHeight: 48),
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
               child: Row(mainAxisSize: MainAxisSize.min, children: [
+                if (widget.verifying) const Padding(
+                  padding: EdgeInsets.only(right: 8),
+                  child: SizedBox.square(dimension: 14, child: CircularProgressIndicator(
+                    strokeWidth: 2, semanticsLabel: 'Verifying offline charts')),
+                ),
                 Flexible(child: Text(open ? 'Map information' : widget.summary,
                   textAlign: TextAlign.right, style: const TextStyle(fontSize: 11, color: Colors.amberAccent))),
                 const SizedBox(width: 8),

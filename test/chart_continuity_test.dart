@@ -10,6 +10,23 @@ RegionChart box(List<double> bounds) => RegionChart('test', 'test', 'test',
     bounds, EastPack(Directory.systemTemp, {}, 1, 0)..installed = true);
 
 void main() {
+  test('storage uses binary units at the GiB boundary', () {
+    expect(size(0), '0.0 MiB');
+    expect(size(128 * 1048576), '128.0 MiB');
+    expect(size(1073741824), '1.00 GiB');
+    expect(size(1356 * 1048576), '1.32 GiB');
+    expect(size(309702 * 1048576), '302.44 GiB');
+  });
+
+  testWidgets('verification spinner clears on completion', (t) async {
+    Widget panel(bool busy) => MaterialApp(home: Scaffold(body: MapInfoPanel(
+      verifying: busy, summary: busy ? 'Verifying' : 'Ground test', details: const SizedBox())));
+    await t.pumpWidget(panel(true));
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    await t.pumpWidget(panel(false));
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.text('Ground test'), findsOneWidget);
+  });
   test('NC East joins the bundled core only while installed', () {
     final east = box([-78.55, 35, -76.55, 36.2]);
     String check() => coverage([east], 35.1, -79, 36, -77);
