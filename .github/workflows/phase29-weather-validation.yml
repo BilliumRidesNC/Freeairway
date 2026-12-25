@@ -1,7 +1,7 @@
-name: Phase 2.13 regional charts validation APK
+name: Phase 2.14 chart download validation APK
 on:
   push:
-    branches: ['phase2/regional-chart-manager']
+    branches: ['phase2/chart-downloads']
   workflow_dispatch:
 permissions:
   contents: read
@@ -26,7 +26,14 @@ jobs:
           /usr/bin/python3 scripts/build_regional_data.py --output regional-validation --lock docs/phase211-regional-lock.json
           python scripts/verify_regional_catalog.py --generated regional-validation
           cp regional-validation/airspace_preview.json.gz assets/data/airspace_preview.json.gz
-          /usr/bin/python3 scripts/build_charlotte_chart.py --review-dir chart-ground-review --regional
+          /usr/bin/python3 scripts/build_charlotte_chart.py --review-dir chart-ground-review
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/charts-5bdb94a516ddc40fb9f5d4356aeaa059c3e9454e"
+          for index in regions.json nc-east.json; do
+            curl --retry 3 -fsSL "$url/$index" -o "assets/charts/$index"
+          done
+          echo "c108865b7de288b78e951605f9a067d4880d67e253c36ddb752fe3924ed543a8  assets/charts/regions.json" | sha256sum -c -
+          echo "82a81c247cc4eeb583aa0fd0c52a507a88bba64c0ce3c2f9a88fe127ec2327ae  assets/charts/nc-east.json" | sha256sum -c -
+          python scripts/verify_chart_downloads.py "$url"
       - uses: actions/upload-artifact@v4
         with:
           name: FAA-regional-airspace-preview
@@ -72,7 +79,7 @@ jobs:
           manifest = json.loads((root / 'aircraft_registry_manifest.json').read_text())
           with zipfile.ZipFile('build/app/outputs/flutter-apk/app-debug.apk') as apk:
               charts = Path('assets/charts/manifest.json')
-              for path in [charts, Path("assets/charts/nc-east.json"), *map(Path, json.loads(charts.read_text())['tiles'])]:
+              for path in [charts, Path("assets/charts/nc-east.json"), Path("assets/charts/regions.json"), *map(Path, json.loads(charts.read_text())['tiles'])]:
                   assert apk.read('assets/flutter_assets/' + str(path)) == path.read_bytes(), path
               print('Verified chart manifest and every chart tile')
               region_manifest = json.loads((root / 'manifest.json').read_text())
@@ -85,13 +92,8 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: FreeAirway-Phase213-Charts-APK
+          name: FreeAirway-Phase214-Downloads-APK
           path: build/app/outputs/flutter-apk/app-debug.apk
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        with:
-          name: FreeAirway-Phase213-NC-East
-          path: NC-East.fapack
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
