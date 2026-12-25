@@ -1,3 +1,4 @@
+import '../services/cycle_updates.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -7,7 +8,9 @@ import '../services/region_chart.dart';
 class ChartManager extends StatefulWidget {
   final ChartPack base;
   final List<RegionChart> regions;
-  const ChartManager(this.base, this.regions, {super.key});
+  final CycleUpdates updates;
+  final bool demo;
+  const ChartManager(this.base, this.regions, this.updates, this.demo, {super.key});
 
   @override
   State<ChartManager> createState() => _ChartManagerState();
@@ -18,7 +21,7 @@ class _ChartManagerState extends State<ChartManager> {
   http.Client? client;
   int received = 0;
   bool cancelled = false;
-  bool get busy => active != null;
+  bool get busy => active != null || widget.updates.busy;
   String size(int n) => '${(n / 1048576).toStringAsFixed(1)} MiB';
 
   @override
@@ -29,6 +32,7 @@ class _ChartManagerState extends State<ChartManager> {
 
   Future<void> change(RegionChart pack, String action) async {
     if (busy) return;
+    widget.updates.managing = true;
     setState(() { active = pack; received = 0; cancelled = false; });
     String? message;
     try {
@@ -65,6 +69,7 @@ class _ChartManagerState extends State<ChartManager> {
     } catch (_) {
       message = 'Could not complete the change. Check connection and free space, then retry.';
     } finally {
+      widget.updates.managing = false;
       client?.close();
       client = null;
       if (mounted) {
@@ -119,17 +124,31 @@ class _ChartManagerState extends State<ChartManager> {
   @override
   Widget build(BuildContext context) {
     final total = widget.regions.where((r) => r.store.installed).fold<int>(0,(n,r) => n + r.store.bytes);
-    return PopScope(canPop: !busy, child: Scaffold(
+    return PopScope(canPop: active == null, child: Scaffold(
       appBar: AppBar(title: const Text('Regional charts')),
       body: SafeArea(child: ListView(padding: const EdgeInsets.all(14), children: [
         Text('FAA VFR excerpts • ${widget.base.currency(DateTime.now().toUtc())}',
           style: const TextStyle(color: Colors.amberAccent)),
-        const Text('24 Dec 2026 – 18 Feb 2027 • 0901Z\nGround testing only. Partial coverage. Updates require a matching build.'),
+        Text('${widget.base.dateLabel}\nGround testing only • Partial coverage'),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Automatic sectional updates'),
+          subtitle: const Text('Wi-Fi while the app is open. Updates the core and installed regions together. Keep room for a second copy.'),
+          value: widget.updates.enabled,
+          onChanged: busy || widget.demo ? null : widget.updates.toggle,
+        ),
+        if (widget.updates.busy) const LinearProgressIndicator(),
+        Text(widget.demo ? 'Updates disabled in demo mode' : widget.updates.status,
+          style: const TextStyle(color: Colors.amberAccent)),
+        OutlinedButton.icon(
+          onPressed: busy || widget.demo ? null : () => widget.updates.check(widget.base,widget.regions,manual:true),
+          icon: const Icon(Icons.sync), label: const Text('Check now'),
+        ),
         const SizedBox(height: 12),
         Text('${size(total)} of optional charts installed', style: const TextStyle(fontWeight: FontWeight.bold)),
         const Text('Use Wi-Fi. Allow twice the listed size during installation. Regions overlap.'),
         const Card(child: ListTile(leading: Icon(Icons.lock_outline),
-          title: Text('Charlotte • Triad • Raleigh'), subtitle: Text('Included • Always offline'))),
+          title: Text('Charlotte • Triad • Raleigh'), subtitle: Text('Core • Available offline'))),
         if (widget.regions.isEmpty) const Text('Chart catalog unavailable. Bundled chart only.'),
         for (final pack in widget.regions) card(pack),
       ])),

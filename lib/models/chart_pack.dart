@@ -7,7 +7,11 @@ import 'package:flutter_map/flutter_map.dart';
 /// An intentionally limited offline chart preview. The asset index is checked
 /// at load time; a missing or invalid pack is never offered as a basemap.
 class ChartPack {
-  ChartPack._(this.effective, this.expires, this.tiles);
+  ChartPack._(this.effective, this.expires, this.tiles) : folder = null;
+  ChartPack.edition(this.effective, this.expires, this.folder, this.tiles);
+  final String? folder;
+  String get endLabel => expires.toUtc().toIso8601String().substring(0,10);
+  String get dateLabel => '${effective.toUtc().toIso8601String().substring(0,10)} – $endLabel • 0901Z';
   final DateTime effective;
   final DateTime expires;
   final Set<String> tiles;
@@ -75,7 +79,7 @@ class ChartPack {
 
   String notice(DateTime now, {String extent = 'Blank areas: no chart coverage.'}) =>
       'FAA VFR excerpts • ${currency(now)}\n'
-      '24 Dec 2026–18 Feb 2027 (0901Z)\n'
+      '$dateLabel\n'
       'Partial coverage • Ground test only\n'
       '$extent';
 
@@ -103,6 +107,7 @@ class ChartTileProvider extends TileProvider {
       return FileImage(File('$folder/$key'));
     }
     if (overlay || !pack.containsTile(z, x, y)) return _blank;
+    if (pack.folder != null) return FileImage(File('${pack.folder}/$key'));
     return AssetImage('assets/charts/tiles/$z/$x/$y.png');
   }
 }

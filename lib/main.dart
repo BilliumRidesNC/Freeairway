@@ -1,3 +1,4 @@
+import 'services/cycle_updates.dart';
 import 'services/region_chart.dart';
 import 'services/east_pack.dart';
 import 'widgets/chart_manager.dart';
@@ -458,6 +459,7 @@ class _MapScreenState extends State<MapScreen> {
   bool _sheetExpanded = false;
   _SheetTab _activeTab = _SheetTab.route;
   String _basemap = 'street'; // street, sat, sectional
+  final _updates = CycleUpdates();
   ChartPack? _chartPack;
   EastPack? _east;
   bool get _extended => _east?.installed == true;
@@ -492,14 +494,43 @@ class _MapScreenState extends State<MapScreen> {
   @override
   void initState() {
     super.initState();
+    _updates.addListener(_cycleChanged);
     _statusTimer = Timer.periodic(const Duration(minutes: 1), (_) {
-      // Re-evaluate age and cycle status without performing network requests.
+      _checkCycle();
       if (mounted) setState(() {});
     });
     _initApp();
   }
 
+  void _cycleChanged() {
+    final edition = _updates.current;
+    if (!mounted || edition == null || identical(_regions, edition.regions)) return;
+    setState(() {
+      _chartPack = edition.chart;
+      _regions = edition.regions;
+      _east = _regions.firstWhere((p) => p.id == 'NC-East').store;
+    });
+  }
+
+  void _checkCycle() {
+    if (!_checkingCharts && !_initializing && !_demoMode && _chartPack != null) {
+      unawaited(_updates.check(_chartPack!, _regions));
+    }
+  }
+
   Future<void> _restoreCharts() async {
+    try {
+      await _updates.restore();
+    } catch (_) {
+      _updates.status = 'Could not verify saved edition • using bundled charts';
+    }
+    if (!mounted) return;
+    if (_updates.current != null) {
+      _cycleChanged();
+      setState(() => _checkingCharts = false);
+      _checkCycle();
+      return;
+    }
     final east = await EastPack.open();
     List<RegionChart> packs;
     try {
@@ -514,6 +545,7 @@ class _MapScreenState extends State<MapScreen> {
       _checkingCharts = false;
       _chartExtent = 'Check chart coverage • Ground test only';
     });
+    _checkCycle();
   }
 
   Future<void> _initApp() async {
@@ -531,6 +563,7 @@ class _MapScreenState extends State<MapScreen> {
     } finally {
       if (mounted) {
         setState(() => _initializing = false);
+        _checkCycle();
         _fetchLiveMetars();
       }
     }
@@ -538,6 +571,7 @@ class _MapScreenState extends State<MapScreen> {
 
   @override
   void dispose() {
+    _updates.removeListener(_cycleChanged);
     _statusTimer?.cancel();
     _reviewTimer?.cancel();
     _searchCtrl.dispose();
@@ -1323,7 +1357,7 @@ class _MapScreenState extends State<MapScreen> {
             children: [
               if (_basemap == 'sectional' && _chartPack != null)
                 TileLayer(
-                  key: ValueKey('sectional-$_extended'),
+                  key: ValueKey('sectional-$_extended-${_chartPack!.effective}'),
                   urlTemplate: 'assets/charts/tiles/{z}/{x}/{y}.png',
                   tileProvider: ChartTileProvider(_chartPack!,
                     folder: _extended ? _east!.live.path : null,
@@ -1340,7 +1374,7 @@ class _MapScreenState extends State<MapScreen> {
               if (_basemap == 'sectional' && _chartPack != null)
                 for (final p in _offline.where((p) => p.id != 'NC-East'))
                   TileLayer(
-                    key: ValueKey('region-${p.id}'),
+                    key: ValueKey('region-${p.id}-${p.tag}'),
                     tileBounds: LatLngBounds(LatLng(p.bounds[1], p.bounds[0]), LatLng(p.bounds[3], p.bounds[2])),
                     urlTemplate: 'offline/${p.id}/{z}/{x}/{y}.png',
                     tileProvider: ChartTileProvider(_chartPack!, folder: p.store.live.path,
@@ -2598,7 +2632,10 @@ class _MapScreenState extends State<MapScreen> {
 
   Future<void> _manageCharts() async {
     final show = await Navigator.of(context).push<RegionChart>(MaterialPageRoute(
-      builder: (_) => ChartManager(_chartPack!, _regions),
+      builder: (_) => ListenableBuilder(
+        listenable: _updates,
+        builder: (_, child) => ChartManager(_chartPack!, _regions, _updates, _demoMode),
+      ),
     ));
     if (!mounted) return;
     final b = _mapCtrl.camera.visibleBounds;
