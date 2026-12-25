@@ -446,6 +446,8 @@ class _MapScreenState extends State<MapScreen> {
   int _packLoadGeneration = 0;
   Timer? _statusTimer;
   bool _pendingWxRefresh = false;
+  Map<String, String> _stateById = const {};
+  int _searchGeneration = 0;
   List<RegionPack> _availablePacks = [];
   Set<String> _enabledStates = {'NC'};
   List<Waypoint> _activeWaypoints = List<Waypoint>.from(kWaypoints);
@@ -674,6 +676,7 @@ class _MapScreenState extends State<MapScreen> {
       setState(() {
         _nasrCycle = decoded['cycle'] as String?;
         _availablePacks = packs;
+        _stateById = Map<String, String>.from(decoded['stateById'] as Map? ?? const {});
         if (savedStates != null && savedStates.isNotEmpty) {
           _enabledStates = savedStates.map((s) => s.toUpperCase()).toSet();
         } else if (packs.any((p) => p.state == 'NC')) {
@@ -765,12 +768,15 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   /// The enabled region filter is for discovery, not route restoration.
-  Future<List<Waypoint>> _restoreCatalog() async {
+  Future<List<Waypoint>> _restoreCatalog(List<String> routeIds) async {
     if (_availablePacks.isEmpty) return kWaypoints;
     final catalog = <Waypoint>[];
+    final wanted = routeIds.toSet();
+    final states = wanted.map((id) => _stateById[id]).toSet();
     for (final pack in _availablePacks) {
+      if (_stateById.isNotEmpty && !states.contains(pack.state)) continue;
       try {
-        catalog.addAll(await _readRegionPack(pack));
+        catalog.addAll((await _readRegionPack(pack)).where((w) => wanted.contains(w.id)));
       } catch (_) {
         // A waypoint from an unreadable pack must fail restoration rather
         // than be silently replaced with legacy fallback coordinates.
@@ -815,7 +821,7 @@ class _MapScreenState extends State<MapScreen> {
     String? restoreError;
     if (routeIds != null && routeIds.isNotEmpty) {
       try {
-        restored = restoreRoute(routeIds, await _restoreCatalog());
+        restored = restoreRoute(routeIds, await _restoreCatalog(routeIds));
       } on FormatException catch (e) {
         restoreError = e.message;
       }
@@ -1257,11 +1263,28 @@ class _MapScreenState extends State<MapScreen> {
     );
   }
 
-  void _handleSearch(String raw) {
+  Future<void> _handleSearch(String raw) async {
+    final generation = ++_searchGeneration;
     final q = raw.trim().toLowerCase();
     if (q.isEmpty) return;
 
     final exact = _activeWaypoints.where((w) => w.id.toLowerCase() == q).toList();
+    final state = _stateById[q.toUpperCase()];
+    if (exact.isEmpty && state != null) {
+      // Load just the matching pack without enabling its markers or weather.
+      try {
+        final pack = _availablePacks.singleWhere((p) => p.state == state);
+        final points = await _readRegionPack(pack);
+        exact.add(points.singleWhere((w) => w.id == q.toUpperCase()));
+      } catch (_) {
+        if (mounted && generation == _searchGeneration && _searchCtrl.text == raw) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text('Could not verify $state waypoint data. Route unchanged.')));
+        }
+        return;
+      }
+      if (!mounted || generation != _searchGeneration || _searchCtrl.text != raw) return;
+    }
     if (exact.isNotEmpty) {
       setState(() {
         _selected = exact.first;
@@ -1616,10 +1639,10 @@ class _MapScreenState extends State<MapScreen> {
               child: TextField(
                 controller: _searchCtrl,
                 textCapitalization: TextCapitalization.characters,
-                decoration: const InputDecoration(
-                  hintText: 'Search airport or navaid',
-                  hintStyle: TextStyle(fontSize: 14, color: Colors.white54),
-                  prefixIcon: Icon(Icons.search, size: 22, color: Color(0xFF00E5FF)),
+                decoration: InputDecoration(
+                  hintText: _stateById.isEmpty ? 'Search airport or navaid' : 'US ID or regional name',
+                  hintStyle: const TextStyle(fontSize: 14, color: Colors.white54),
+                  prefixIcon: const Icon(Icons.search, size: 22, color: Color(0xFF00E5FF)),
                   border: InputBorder.none,
                   isDense: true,
                 ),
@@ -2880,6 +2903,9 @@ class _MapScreenState extends State<MapScreen> {
                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white54),
                   ),
                   const SizedBox(height: 4),
+                  if (_stateById.isNotEmpty)
+                    const Text('50 states + DC • Search by exact airport or VOR ID nationwide. Enable states for map markers, name search and local weather. Charts and airspace remain regional.',
+                      style: TextStyle(fontSize: 12, color: Colors.white70)),
                   for (final pack in _availablePacks)
                     SwitchListTile(
                       dense: true,

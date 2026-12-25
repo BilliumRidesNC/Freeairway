@@ -1,0 +1,50 @@
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from scripts.build_national import STATES, SAMPLES, index_catalog
+
+
+class NationalTest(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.lock = {"cycle": "test", "counts": {}}
+        self.manifest = self.root / "manifest.json"
+        self.packs = []
+        for state in STATES:
+            code = SAMPLES.get(state, "TEST" + state)
+            rows = [{"id": code, "isVor": False}, {"id": "NAV" + state, "isVor": True}]
+            self.packs.append(dict(state=state, file=state, count=2, airports=1, navaids=1))
+            (self.root / state).write_text(json.dumps(dict(state=state, cycle="test", count=2, waypoints=rows)))
+        self.save()
+
+    def save(self):
+        self.manifest.write_text(json.dumps(dict(cycle="test", packs=self.packs)))
+
+    def test_index(self):
+        index_catalog(self.root, self.lock)
+        index = json.loads(self.manifest.read_text())["stateById"]
+        self.assertEqual(len(index), 102)
+        self.assertEqual(index["PHNL"], "HI")
+        self.assertEqual(index["NAVAK"], "AK")
+
+    def test_missing_state(self):
+        self.packs.pop()
+        self.save()
+        with self.assertRaisesRegex(ValueError, "50 states"):
+            index_catalog(self.root, self.lock)
+
+    def test_collision(self):
+        path = self.root / "WY"
+        path.write_text(path.read_text().replace("NAVWY", "PHNL"))
+        with self.assertRaisesRegex(ValueError, "ambiguous"):
+            index_catalog(self.root, self.lock)
+
+    def test_bad_cycle(self):
+        path = self.root / "TX"
+        path.write_text(path.read_text().replace('"test"', '"old"'))
+        with self.assertRaisesRegex(ValueError, "metadata"):
+            index_catalog(self.root, self.lock)
