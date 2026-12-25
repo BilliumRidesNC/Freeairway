@@ -1,3 +1,4 @@
+import 'chart_storage.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -82,7 +83,8 @@ class CycleUpdates extends ChangeNotifier {
   final http.Client Function() clientFactory;
   final Directory? testRoot;
   final Stream<List<ConnectivityResult>>? testNetwork;
-  CycleUpdates({DateTime Function()? clock, http.Client Function()? clientFactory, this.testRoot, this.testNetwork}) : clock=clock ?? DateTime.now, clientFactory=clientFactory ?? http.Client.new;
+  final Future<int?> Function() readSpace;
+  CycleUpdates({this.readSpace = availableBytes, DateTime Function()? clock, http.Client Function()? clientFactory, this.testRoot, this.testNetwork}) : clock=clock ?? DateTime.now, clientFactory=clientFactory ?? http.Client.new;
   bool enabled=true, busy=false, managing=false;
   String status='Automatic checks while open • Wi-Fi only';
   DateTime? retry;
@@ -200,7 +202,15 @@ class CycleUpdates extends ChangeNotifier {
         }
         report('Updating ${p.name}…');
         await p.store.restore();
-        if (!p.store.installed) await p.download(client, (_) {});
+        if (!p.store.installed) {
+          final free = await readSpace();
+          final need = installBudget(p.store.bytes, p.store.index.length);
+          if (free != null && free < need) {
+            report('Free another ${size(need - free)} for ${p.name} • previous edition retained');
+            return;
+          }
+          await p.download(client, (_) {});
+        }
       }
       if (cycleStart(clock())!=start) throw const FormatException();
       await activate(dir,raw,digest);

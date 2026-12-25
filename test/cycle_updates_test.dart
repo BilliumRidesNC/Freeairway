@@ -64,7 +64,8 @@ void main() {
     previous.first.store.installed=true;
     previous.firstWhere((p) => p.id == 'tennessee').store.installed = true;
     final base=ChartPack.edition(anchor,start,null,{});
-    CycleUpdates make(ConnectivityResult type) => CycleUpdates(
+    CycleUpdates make(ConnectivityResult type, {int? free}) => CycleUpdates(
+      readSpace: () async => free,
       clock:()=>start,testRoot:dir,
       testNetwork:Stream.value([type]).asBroadcastStream(),
       clientFactory:()=>MockClient((req) async {
@@ -83,6 +84,12 @@ void main() {
     );
     await make(ConnectivityResult.mobile).check(base,previous);
     expect(requests,isEmpty);
+    final full=make(ConnectivityResult.wifi, free: 0);
+    await full.check(base,previous);
+    expect(full.status, contains("previous edition retained"));
+    expect(requests.where((s) => s.endsWith(".fapack")), isEmpty);
+    expect(previous.first.store.installed, isTrue);
+    expect(full.current, isNull);
     final update=make(ConnectivityResult.wifi);
     await update.check(base,previous);
     expect(update.current,isNull);

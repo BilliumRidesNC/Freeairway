@@ -1403,6 +1403,8 @@ class _MapScreenState extends State<MapScreen> {
           FlutterMap(
             mapController: _mapCtrl,
             options: MapOptions(
+              backgroundColor: _basemap == 'sectional'
+                  ? const Color(0xFF27333C) : const Color(0xFFE0E0E0),
               initialCenter: const LatLng(35.65, -79.4),
               initialZoom: 7.4,
               onMapReady: () { if (mounted) setState(() => _mapReady = true); },
@@ -1742,6 +1744,8 @@ class _MapScreenState extends State<MapScreen> {
     ].join('\n');
     return MapInfoPanel(
       summary: summary,
+      onCharts: _basemap == 'sectional' && !_checkingCharts && chart != null &&
+          !_chartExtent.startsWith('Inside') ? _manageCharts : null,
       details: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.end,
@@ -2710,10 +2714,12 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   Future<void> _manageCharts() async {
+    final view = _mapCtrl.camera.visibleBounds;
     final show = await Navigator.of(context).push<RegionChart>(MaterialPageRoute(
       builder: (_) => ListenableBuilder(
         listenable: _updates,
-        builder: (_, child) => ChartManager(_chartPack!, _regions, _updates, _demoMode),
+        builder: (_, child) => ChartManager(_chartPack!, _regions, _updates, _demoMode,
+          view: view),
       ),
     ));
     if (!mounted) return;
@@ -2730,21 +2736,19 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   Widget _chartPrompt() {
-    final sectional = _basemap == 'sectional';
-    if (_promptHidden || _checkingCharts || _chartPack == null ||
-        (sectional ? _chartExtent.startsWith('Inside') : !(_offlineNetwork || _tileFailure))) {
+    if (_basemap == 'sectional' || _promptHidden || _checkingCharts || _chartPack == null ||
+        !(_offlineNetwork || _tileFailure)) {
       return const SizedBox.shrink();
     }
     if (!_mapReady) return const SizedBox.shrink();
     final point = _mapCtrl.camera.center;
     final here = _packHere(point);
     final local = _containsPoint(ChartPack.bounds, point) || here?.store.installed == true;
-    final offer = !sectional && local;
+    final offer = local;
     final reason = _offlineNetwork ? 'Offline' : 'Tile errors';
-    final gap = !local && here != null ? 'Available: ${here.name}' :
-        local ? 'Check chart edges' : 'No local chart here';
+    final gap = here != null ? 'Available: ${here.name}' : 'No local chart here';
     return ChartPrompt(
-      message: offer ? '$reason • Chart stored here' : sectional ? gap : '$reason • $gap',
+      message: offer ? '$reason • Chart stored here' : '$reason • $gap',
       label: offer ? 'Use sectional' : 'Charts',
       onAction: offer ? () => _selectSectional(closeSheet: false) : _manageCharts,
       onClose: () => setState(() => _promptHidden = true),

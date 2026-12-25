@@ -3,7 +3,8 @@ import 'package:flutter/material.dart';
 class MapInfoPanel extends StatefulWidget {
   final String summary;
   final Widget details;
-  const MapInfoPanel({super.key, required this.summary, required this.details});
+  final VoidCallback? onCharts;
+  const MapInfoPanel({this.onCharts,super.key, required this.summary, required this.details});
 
   @override
   State<MapInfoPanel> createState() => _MapInfoPanelState();
@@ -27,7 +28,8 @@ class _MapInfoPanelState extends State<MapInfoPanel> {
             child: widget.details,
           ),
         ),
-        Semantics(
+        Row(mainAxisSize: MainAxisSize.min, children: [
+        Flexible(child: Semantics(
           button: true, expanded: open,
           label: open ? 'Collapse map information' : 'Expand map information',
           child: InkWell(
@@ -43,7 +45,10 @@ class _MapInfoPanelState extends State<MapInfoPanel> {
               ]),
             ),
           ),
-        ),
+        )),
+        if (widget.onCharts != null)
+          TextButton(onPressed: widget.onCharts, child: const Text('Charts')),
+        ]),
       ]),
     ),
   );

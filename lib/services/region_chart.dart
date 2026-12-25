@@ -69,13 +69,33 @@ class RegionChart {
   }
 }
 
-// A viewport spanning two packs is conservatively labeled partial.
+// Sweep longitude strips. A corner test alone misses holes between packs.
 String coverage(List<RegionChart> packs, double s, double w, double n, double e) {
-  var partial = false;
+  const partial = 'PARTIAL CHART • Check pack edges';
+  const outside = 'OUTSIDE CHART • No sectional coverage';
+  const inside = 'Inside chart excerpt • Ground test only';
+  if (!(s < n && w < e)) return outside;
+  final boxes = <List<double>>[];
+  final cuts = {w, e};
   for (final b in [ChartPack.bounds, for (final p in packs) if (p.store.installed) p.bounds]) {
-    final label = ChartPack.viewNotice(s,w,n,e,bounds: b);
-    if (label.startsWith('Inside')) return label;
-    if (label.startsWith('PARTIAL')) partial = true;
+    if (b[0] >= e || b[2] <= w || b[1] >= n || b[3] <= s) continue;
+    if (b[0] <= w && b[2] >= e && b[1] <= s && b[3] >= n) return inside;
+    boxes.add(b);
+    if (b[0] > w) cuts.add(b[0]);
+    if (b[2] < e) cuts.add(b[2]);
   }
-  return partial ? 'PARTIAL CHART • Check pack edges' : 'OUTSIDE CHART • No sectional coverage';
+  if (boxes.isEmpty) return outside;
+  boxes.sort((a, b) => a[1].compareTo(b[1]));
+  final edges = cuts.toList()..sort();
+  for (var i = 1; i < edges.length; i++) {
+    var top = s;
+    for (final b in boxes) {
+      if (b[0] > edges[i - 1] || b[2] < edges[i]) continue;
+      if (b[1] > top) return partial;
+      if (b[3] > top) top = b[3];
+      if (top >= n) break;
+    }
+    if (top < n) return partial;
+  }
+  return inside;
 }

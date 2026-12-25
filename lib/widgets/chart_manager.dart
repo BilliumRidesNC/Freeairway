@@ -1,3 +1,6 @@
+import 'dart:math' as math;
+import 'package:flutter_map/flutter_map.dart' show LatLngBounds;
+import '../services/chart_storage.dart';
 import '../services/cycle_updates.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
@@ -10,7 +13,8 @@ class ChartManager extends StatefulWidget {
   final List<RegionChart> regions;
   final CycleUpdates updates;
   final bool demo;
-  const ChartManager(this.base, this.regions, this.updates, this.demo, {super.key});
+  final LatLngBounds? view;
+  const ChartManager(this.base, this.regions, this.updates, this.demo, {super.key, this.view});
 
   @override
   State<ChartManager> createState() => _ChartManagerState();
@@ -23,7 +27,37 @@ class _ChartManagerState extends State<ChartManager> {
   int received = 0;
   bool cancelled = false;
   bool get busy => active != null || widget.updates.busy;
-  String size(int n) => '${(n / 1048576).toStringAsFixed(1)} MiB';
+  int? free;
+  int refreshId = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    refreshSpace();
+  }
+
+  @override
+  void didUpdateWidget(ChartManager oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.updates.busy) refreshSpace();
+  }
+
+  Future<void> refreshSpace() async {
+    final id = ++refreshId;
+    final bytes = await availableBytes();
+    if (mounted && id == refreshId) setState(() => free = bytes);
+  }
+
+  bool fillsGap(RegionChart pack) {
+    final v = widget.view;
+    if (v == null || pack.store.installed) return false;
+    final b = pack.bounds;
+    final s = math.max(v.southWest.latitude, b[1]);
+    final n = math.min(v.northEast.latitude, b[3]);
+    final w = math.max(v.southWest.longitude, b[0]);
+    final e = math.min(v.northEast.longitude, b[2]);
+    return s < n && w < e && !coverage(widget.regions, s, w, n, e).startsWith('Inside');
+  }
 
   @override
   void dispose() {
@@ -50,6 +84,13 @@ class _ChartManagerState extends State<ChartManager> {
         await pack.store.remove();
         message = '${pack.name} removed.';
       } else {
+        final need = installBudget(pack.store.bytes, pack.store.index.length);
+        final available = await availableBytes();
+        if (!mounted) return;
+        if (available != null && available < need) {
+          message = 'Free another ${size(need - available)} before installing this chart.';
+          return;
+        }
         if (action == 'import') {
           final file = await openFile();
           if (file == null) return;
@@ -76,6 +117,7 @@ class _ChartManagerState extends State<ChartManager> {
       if (mounted) {
         if (cancelled) message = 'Download cancelled.';
         setState(() => active = null);
+        refreshSpace();
         if (message != null) {
           ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(SnackBar(content: Text(message)));
         }
@@ -86,6 +128,8 @@ class _ChartManagerState extends State<ChartManager> {
   Widget card(RegionChart pack) {
     final store = pack.store;
     final installed = store.installed;
+    final need = installBudget(store.bytes, store.index.length);
+    final low = free != null && free! < need;
     final selected = active == pack;
     final downloading = selected && client != null && received < store.bytes;
     return Card(child: Padding(padding: const EdgeInsets.fromLTRB(16,12,10,8),
@@ -96,7 +140,8 @@ class _ChartManagerState extends State<ChartManager> {
         if (southeastBounds.containsKey(pack.id))
           const Text('Sectional imagery only • Ground testing', style: TextStyle(color: Colors.amberAccent)),
         if (!installed && !selected)
-          Text('Allow ${size(store.bytes * 2)} free to install', style: const TextStyle(fontSize: 12)),
+          Text(low ? 'Free another ${size(need - free!)} to install' : 'Allow ${size(need)} free to install',
+            style: TextStyle(fontSize: 12, color: low ? Colors.amberAccent : Colors.white70)),
         if (pack.importOnly)
           const Text('Test import only • Not included in automatic updates. '
               'Unavailable after the next chart change. Chart imagery only.',
@@ -133,7 +178,9 @@ class _ChartManagerState extends State<ChartManager> {
   @override
   Widget build(BuildContext context) {
     final total = widget.regions.where((r) => r.store.installed).fold<int>(0,(n,r) => n + r.store.bytes);
+    final gaps = widget.regions.where(fillsGap).toSet();
     final visible = widget.regions.where((p) => switch (filter) {
+      'In view' => gaps.contains(p) || p == active,
       'Installed' => p.store.installed || p == active,
       'New Southeast' => southeastBounds.containsKey(p.id),
       _ => true,
@@ -160,16 +207,27 @@ class _ChartManagerState extends State<ChartManager> {
         ),
         const SizedBox(height: 12),
         Text('${size(total)} of optional charts installed', style: const TextStyle(fontWeight: FontWeight.bold)),
-        const Text('Use Wi-Fi. Allow twice the listed size during installation. Regions overlap.'),
+        Row(children: [
+          Expanded(child: Text(free == null ? 'Free space unavailable' : '${size(free!)} free on device')),
+          IconButton(tooltip: 'Refresh storage', onPressed: busy ? null : refreshSpace,
+            icon: const Icon(Icons.refresh)),
+        ]),
+        const Text('Use Wi-Fi. Install estimates include temporary files.'),
+        if (gaps.isNotEmpty)
+          TextButton.icon(onPressed: busy ? null : () => setState(() => filter = 'In view'),
+            icon: const Icon(Icons.layers_outlined),
+            label: Text('Show charts that add coverage here (${gaps.length})')),
+        if (filter == 'In view' && gaps.isEmpty)
+          const Text('No further packs add coverage here. Blank areas remain uncovered.'),
         const Card(child: ListTile(leading: Icon(Icons.lock_outline),
           title: Text('Charlotte • Triad • Raleigh'), subtitle: Text('Core • Available offline'))),
         if (widget.regions.isEmpty) const Text('Chart catalog unavailable. Bundled chart only.'),
         Wrap(spacing: 6, children: [
-          for (final option in ['All', 'New Southeast', 'Installed'])
+          for (final option in ['All', 'New Southeast', 'Installed', if (filter == 'In view') 'In view'])
             ChoiceChip(label: Text(option), selected: filter == option,
               onSelected: busy ? null : (_) => setState(() => filter = option)),
         ]),
-        if (widget.regions.isNotEmpty && visible.isEmpty)
+        if (filter != 'In view' && widget.regions.isNotEmpty && visible.isEmpty)
           const Text('No matching optional charts in this edition.'),
         for (final pack in visible) card(pack),
       ])),
