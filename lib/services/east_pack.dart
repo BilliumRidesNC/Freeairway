@@ -60,13 +60,13 @@ class EastPack {
     await staging.create(recursive: true);
     try {
       var received = 0;
-      final sink = File('${staging.path}/source').openWrite();
+      final sink = await File('${staging.path}/source').open(mode: FileMode.write);
       try {
-        await sink.addStream(input.map((chunk) {
+        await for (final chunk in input) {
           received += chunk.length;
           if (received > bytes) throw const FormatException('Too large');
-          return chunk;
-        }));
+          await sink.writeFrom(chunk);
+        }
       } finally {
         await sink.close();
       }

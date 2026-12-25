@@ -26,6 +26,10 @@ void main() {
       await expectLater(pack.install(Stream.value(bad)), throwsFormatException);
       expect(await File('${pack.live.path}/$key').readAsBytes(),bytes);
     }
+    await expectLater(pack.install(Stream<List<int>>.error(const FileSystemException('interrupted'))),
+        throwsA(isA<FileSystemException>()));
+    expect(await pack.staging.exists(), isFalse);
+    expect(await File('${pack.live.path}/$key').readAsBytes(), bytes);
     await pack.live.rename(pack.previous.path);
     await pack.staging.create();
     await pack.restore();

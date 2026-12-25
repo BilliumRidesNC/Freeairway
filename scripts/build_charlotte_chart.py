@@ -161,6 +161,31 @@ def make_extension(root, work, rgb, asset_dir, paths, digest):
                 raise ValueError('Missing extension tile ' + row['id'])
         if row['id'] in controls:
             controls.remove(row['id'])
+    # Sample the same tile selection as the phone, including the old crop edge.
+    from osgeo import gdal
+    points = {w['id']: (w['lat'], w['lon']) for w in catalog}
+    route = ['KRDU', 'KJNX', 'KPGV', 'KEWN']
+    for z in range(7, 13):
+        last = None
+        for a, b in zip(route, route[1:]):
+            lat0, lon0 = points[a]
+            lat1, lon1 = points[b]
+            for i in range(301):
+                lat = lat0 + (lat1-lat0)*i/300
+                lon = lon0 + (lon1-lon0)*i/300
+                x = int((lon+180)/360 * 2**z * 256)
+                y = int((1-math.asinh(math.tan(math.radians(lat)))/math.pi)/2 * 2**z * 256)
+                key = f'{z}/{x//256}/{y//256}.png'
+                if key != last:
+                    path = (tiles_dir if key in entries else asset_dir/'tiles') / key
+                    ds = gdal.Open(str(path))
+                    if ds is None or ds.RasterCount not in (3,4):
+                        raise ValueError('Missing route imagery: ' + key)
+                    alpha = ds.GetRasterBand(4).ReadAsArray() if ds.RasterCount == 4 else None
+                    last = key
+                if alpha is not None and alpha[y%256, x%256] == 0:
+                    raise ValueError('Transparent route sample: ' + key)
+    print('Route imagery checks passed for KRDU-KJNX-KPGV-KEWN at zooms 7-12')
     if controls:
         raise ValueError(str(controls))
     (asset_dir / 'nc-east.json').write_text(json.dumps(dict(
