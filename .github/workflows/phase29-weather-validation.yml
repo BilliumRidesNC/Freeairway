@@ -1,7 +1,7 @@
-name: Phase 2.15 chart cycle validation APK
+name: Phase 2.16 map performance validation APK
 on:
   push:
-    branches: ['phase2/chart-cycles']
+    branches: ['phase2/216-atl-rendering']
   workflow_dispatch:
 permissions:
   contents: read
@@ -92,7 +92,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: FreeAirway-Phase215-Cycles-APK
+          name: FreeAirway-Phase216-Map-APK
           path: build/app/outputs/flutter-apk/app-debug.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4

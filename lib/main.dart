@@ -3,6 +3,7 @@ import 'services/region_chart.dart';
 import 'services/east_pack.dart';
 import 'widgets/chart_manager.dart';
 import 'widgets/outline_cache.dart';
+import 'widgets/render_window.dart';
 import 'widgets/map_info_panel.dart';
 import 'widgets/route_summary_metrics.dart';
 import 'dart:async';
@@ -1416,8 +1417,7 @@ class _MapScreenState extends State<MapScreen> {
                       CircleMarker(point: item.first, radius: 5, color: Colors.amberAccent),
                 ]),
               ],
-              MarkerLayer(
-                markers: orderedWaypoints.map((w) {
+              bufferedMarkers<Waypoint>(orderedWaypoints, (w) => w.pos, (w) {
                   final inRoute = routeIds.contains(w.id);
                   final wx = _weatherFor(w);
                   final c = _catColor(w, wx);
@@ -1479,8 +1479,7 @@ class _MapScreenState extends State<MapScreen> {
                       ),
                     ),
                   );
-                }).toList(),
-              ),
+              }),
             ],
           ),
 
