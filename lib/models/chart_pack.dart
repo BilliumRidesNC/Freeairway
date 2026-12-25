@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -19,7 +20,7 @@ class ChartPack {
   static const bounds = [-81.2, 35.0, -78.55, 36.2];
   static const digest = '73f54ad52fe7900e4e7443d1f1514e242e9fe02da1aa895a4fd93075c672b6f9';
 
-  static String viewNotice(double south, double west, double north, double east) {
+  static String viewNotice(double south, double west, double north, double east, {List<double> bounds = ChartPack.bounds}) {
     if (east <= bounds[0] || west >= bounds[2] || north <= bounds[1] || south >= bounds[3]) {
       return 'OUTSIDE CHART • No sectional coverage';
     }
@@ -84,7 +85,9 @@ class ChartPack {
 
 /// Missing tiles deliberately do not fall back to a non-aeronautical map.
 class ChartTileProvider extends TileProvider {
-  ChartTileProvider(this.pack);
+  ChartTileProvider(this.pack, {this.folder, this.extra});
+  final String? folder;
+  final Map<String, dynamic>? extra;
   final ChartPack pack;
   static final _blank = MemoryImage(base64Decode(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNgYAAAAAMAASsJTYQAAAAASUVORK5CYII='));
@@ -94,6 +97,10 @@ class ChartTileProvider extends TileProvider {
     final z = coordinates.z.toInt();
     final x = coordinates.x.toInt();
     final y = coordinates.y.toInt();
+    final key = '$z/$x/$y.png';
+    if (folder != null && extra?.containsKey(key) == true) {
+      return FileImage(File('$folder/$key'));
+    }
     if (!pack.containsTile(z, x, y)) return _blank;
     return AssetImage('assets/charts/tiles/$z/$x/$y.png');
   }
