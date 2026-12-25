@@ -10,10 +10,12 @@ from pathlib import Path
 import numpy as np
 from osgeo import gdal
 
-CONTROLS = [["KHBI",35.654525,-79.8947372],["KJQF",35.3877703,-80.7091325],["KSCR",35.7042744,-79.5042978],["KVUJ",35.4166939,-80.1507911],["KEXX",35.7811414,-80.3037733],["KRUQ",35.6458833,-80.5202917]]
+CONTROLS = [["KHBI",35.654525,-79.8947372],["KJQF",35.3877703,-80.7091325],["KSCR",35.7042744,-79.5042978],["KVUJ",35.4166939,-80.1507911],["KEXX",35.7811414,-80.3037733],["KRUQ",35.6458833,-80.5202917],
+            ["KGSO",36.10133,-79.94112],["KINT",36.13371,-80.22199],
+            ["KRDU",35.87764,-78.78747],["KCLT",35.21319,-80.95138]]
 # Four additional near-edge controls for raster coverage; not airport fixes.
-EDGE = [("west", 35.5, -81.0), ("east", 35.5, -79.0),
-        ("north", 35.85, -80.0), ("south", 35.2, -80.0)]
+EDGE = [("west", 35.5, -81.14), ("east", 35.5, -78.61),
+        ("north", 36.15, -80.0), ("south", 35.06, -80.0)]
 
 def xyz(lat, lon, z=12):
     n = 256 * 2**z
@@ -66,8 +68,8 @@ def review(root, source, out_dir):
     if manifest.get("available") is not True:
         raise ValueError("Real FAA chart pack required for review")
     data = json.loads((root/"assets/data/packs/NC.json").read_text())
-    # Both cycles independently checked against the same six chart controls.
-    if data.get("cycle") not in {"2026-11-26", "2026-12-24"}:
+    # Four additional controls use the locked December airport catalog.
+    if data.get("cycle") != "2026-12-24":
         raise ValueError("Reference cycle changed; refresh control coordinates")
     airports = {w["id"]: w for w in data["waypoints"]}
     missing = {ident for ident, _, _ in CONTROLS} - airports.keys()
@@ -85,7 +87,7 @@ def review(root, source, out_dir):
             if meters > 2:
                 raise ValueError(f"{ident} catalog difference {meters:.2f} m")
             record.update({"catalogDifferenceMeters": round(meters, 3),
-                           "reference": f"https://www.airnav.com/airport/{ident}"})
+                           "reference": "FAA December catalog" if ident in {"KGSO","KINT","KRDU","KCLT"} else f"https://www.airnav.com/airport/{ident}"})
         else:
             record["purpose"] = "near-edge coverage control"
         crop, tile = tile_crop(root, lat, lon)

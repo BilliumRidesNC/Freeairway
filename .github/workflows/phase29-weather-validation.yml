@@ -1,7 +1,7 @@
-name: Phase 2.10 aloft validation APK
+name: Phase 2.11 regional validation APK
 on:
   push:
-    branches: ['phase2/aloft-and-route-bar']
+    branches: ['phase2/regional-coverage']
   workflow_dispatch:
 permissions:
   contents: read
@@ -23,7 +23,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y gdal-bin python3-gdal
           /usr/bin/python3 -m unittest discover -s test -p 'test_airspace_importer.py' -v
-          /usr/bin/python3 scripts/build_regional_data.py --output regional-validation --lock docs/phase28-regional-lock.json
+          /usr/bin/python3 scripts/build_regional_data.py --output regional-validation --lock docs/phase211-regional-lock.json
           python scripts/verify_regional_catalog.py --generated regional-validation
           cp regional-validation/airspace_preview.json.gz assets/data/airspace_preview.json.gz
           /usr/bin/python3 scripts/build_charlotte_chart.py --review-dir chart-ground-review
@@ -71,6 +71,10 @@ jobs:
           root = Path('assets/data')
           manifest = json.loads((root / 'aircraft_registry_manifest.json').read_text())
           with zipfile.ZipFile('build/app/outputs/flutter-apk/app-debug.apk') as apk:
+              charts = Path('assets/charts/manifest.json')
+              for path in [charts, *map(Path, json.loads(charts.read_text())['tiles'])]:
+                  assert apk.read('assets/flutter_assets/' + str(path)) == path.read_bytes(), path
+              print('Verified chart manifest and every chart tile')
               region_manifest = json.loads((root / 'manifest.json').read_text())
               for name in ['manifest.json', 'airspace_preview.json.gz'] + [p['file'] for p in region_manifest['packs']]:
                   assert apk.read('assets/flutter_assets/assets/data/' + name) == (root / name).read_bytes(), name
@@ -81,7 +85,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: FreeAirway-Phase210-Aloft-APK
+          name: FreeAirway-Phase211-Regional-APK
           path: build/app/outputs/flutter-apk/app-debug.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4

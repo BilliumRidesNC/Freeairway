@@ -19,7 +19,7 @@ SOURCE = "https://aeronav.faa.gov/visual/12-24-2026/sectional-files/Charlotte.zi
 EFFECTIVE = "2026-12-24T09:01:00Z"
 EXPIRES = "2027-02-18T09:01:00Z"
 # west, south, east, north; central NC excerpt, not the entire sectional.
-BOUNDS = (-81.1, 35.1, -78.8, 36.0)
+BOUNDS = (-81.2, 35.0, -78.55, 36.2)
 ASSET_ROOT = Path("assets/charts")
 MAX_BYTES = 100 * 1024 * 1024
 
@@ -39,6 +39,8 @@ def build(root, archive=None, review_dir=None):
                 "--output", zip_path, SOURCE)
         with zip_path.open("rb") as source_file:
             digest = hashlib.file_digest(source_file, "sha256").hexdigest()
+        if not archive and digest != "73f54ad52fe7900e4e7443d1f1514e242e9fe02da1aa895a4fd93075c672b6f9":
+            raise ValueError("Charlotte source changed; review before enabling")
         with zipfile.ZipFile(zip_path) as z:
             candidates = [n for n in z.namelist()
                           if n.lower().endswith((".tif", ".tiff")) and "charlotte" in n.lower()]

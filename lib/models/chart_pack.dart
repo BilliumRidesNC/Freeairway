@@ -16,9 +16,24 @@ class ChartPack {
   static const effectiveStamp = '2026-12-24T09:01:00Z';
   static const expiresStamp = '2027-02-18T09:01:00Z';
 
+  static const bounds = [-81.2, 35.0, -78.55, 36.2];
+  static const digest = '73f54ad52fe7900e4e7443d1f1514e242e9fe02da1aa895a4fd93075c672b6f9';
+
+  static String viewNotice(double south, double west, double north, double east) {
+    if (east <= bounds[0] || west >= bounds[2] || north <= bounds[1] || south >= bounds[3]) {
+      return 'OUTSIDE CHART • No sectional coverage';
+    }
+    if (west < bounds[0] || south < bounds[1] || east > bounds[2] || north > bounds[3]) {
+      return 'PARTIAL CHART • Blank areas uncovered';
+    }
+    return 'Inside chart excerpt • Ground test only';
+  }
+
   static ChartPack? fromJson(Map<String, dynamic> json, Set<String> assets) {
     if (json['available'] != true ||
         json['source'] != source ||
+        json['sourceSha256'] != digest ||
+        jsonEncode(json['bounds']) != jsonEncode(bounds) ||
         json['effective'] != effectiveStamp ||
         json['expires'] != expiresStamp ||
         json['tiles'] is! List) return null;
@@ -29,7 +44,7 @@ class ChartPack {
       if (entry is! String || !pattern.hasMatch(entry) || !assets.contains(entry)) {
         return null;
       }
-      tiles.add(entry);
+      if (!tiles.add(entry)) return null;
     }
     if (tiles.isEmpty || ![7, 8, 9, 10, 11, 12].every(
         (z) => tiles.any((p) => p.startsWith('assets/charts/tiles/$z/')))) {
@@ -57,11 +72,11 @@ class ChartPack {
     return 'WITHIN PUBLISHED DATES';
   }
 
-  String notice(DateTime now) =>
+  String notice(DateTime now, {String extent = 'Blank areas: no chart coverage.'}) =>
       'FAA Charlotte • ${currency(now)}\n'
       '24 Dec 2026–18 Feb 2027 (0901Z)\n'
-      'LIMITED NC PREVIEW • Ground test only\n'
-      'Blank areas: no chart coverage.';
+      'CLT • Triad • RDU • Ground test only\n'
+      '$extent';
 
   bool containsTile(int z, int x, int y) =>
       tiles.contains('assets/charts/tiles/$z/$x/$y.png');

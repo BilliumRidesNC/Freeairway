@@ -457,6 +457,7 @@ class _MapScreenState extends State<MapScreen> {
   AirspacePack? _airspacePack;
   bool _showAirspace = false;
   bool _airspaceViewportOutside = false;
+  String _chartExtent = 'Blank areas: no chart coverage.';
   final Set<String> _airspaceClasses = {'B', 'C', 'D'};
   static const double _airspaceMinZoom = 7;
   double? _cruiseMsl; // Session preview only; no implied default or saved-plan altitude.
@@ -1273,14 +1274,17 @@ class _MapScreenState extends State<MapScreen> {
               },
               onPositionChanged: (pos, _) {
                 final bounds = pos.visibleBounds;
+                final extent = ChartPack.viewNotice(bounds.southWest.latitude,
+                    bounds.southWest.longitude, bounds.northEast.latitude, bounds.northEast.longitude);
                 final pack = _airspacePack;
                 final outside = pack != null &&
                     (!pack.covers(bounds.southWest) || !pack.covers(bounds.northEast));
                 if (mounted && ((pos.zoom - _zoom).abs() >= 0.25 ||
-                    outside != _airspaceViewportOutside ||
+                    extent != _chartExtent || outside != _airspaceViewportOutside ||
                     (pos.zoom >= _airspaceMinZoom) != (_zoom >= _airspaceMinZoom))) {
                   setState(() {
                     _zoom = pos.zoom;
+                    _chartExtent = extent;
                     _airspaceViewportOutside = outside;
                   });
                 }
@@ -1580,7 +1584,7 @@ class _MapScreenState extends State<MapScreen> {
           Text('$_databaseStatus${_nasrCycle == null ? '' : ' • $_nasrCycle'}',
             style: TextStyle(fontSize: 10, color: inWindow ? Colors.white70 : Colors.amberAccent)),
           Text(_basemap == 'sectional' && _chartPack != null
-              ? _chartPack!.notice(now)
+              ? _chartPack!.notice(now, extent: _chartExtent)
               : _basemap == 'sat' ? '© Esri World Imagery' : '© OpenStreetMap contributors',
             style: TextStyle(fontSize: 9.5, color: _basemap == 'sectional' ? Colors.amberAccent : Colors.white70)),
           if (_showAirspace && _airspacePack == null)
@@ -2619,7 +2623,7 @@ class _MapScreenState extends State<MapScreen> {
                   onTap: _chartPack == null ? null : () {
                     setState(() => _basemap = 'sectional');
                     Navigator.pop(context);
-                    _mapCtrl.move(const LatLng(35.55, -79.95), 9.0);
+                    _mapCtrl.move(const LatLng(35.6, -79.875), 8.5);
                   },
                 ),
                 const Divider(),

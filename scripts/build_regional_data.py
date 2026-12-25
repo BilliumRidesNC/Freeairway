@@ -14,7 +14,7 @@ from collections import Counter
 
 CYCLE = "2026-12-24"
 STATES = ("NC", "SC", "VA", "DC", "GA")
-BOUNDS = (-86.0, 30.0, -74.0, 40.0)
+BOUNDS = (-87.25, 30.0, -74.0, 40.0)
 BASE = "https://nfdc.faa.gov/webContent/28DaySub/extra/24_Dec_2026_"
 URLS = {n: BASE + n + "_CSV.zip" for n in ("APT", "FRQ", "NAV")}
 URLS["airspace"] = SOURCE
