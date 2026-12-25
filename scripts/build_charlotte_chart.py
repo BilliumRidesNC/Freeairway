@@ -29,7 +29,7 @@ def run(*args):
 def info(path):
     return json.loads(subprocess.check_output(["gdalinfo", "-json", str(path)]))
 
-def build(root, archive=None, review_dir=None):
+def build(root, archive=None, review_dir=None, regional=False):
     root = Path(root).resolve()
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)
@@ -103,10 +103,102 @@ def build(root, archive=None, review_dir=None):
             from chart_ground_review import review
             review(root, rgb, review_dir)
 
+        if regional and not archive:
+            make_extension(root, work, rgb, asset_dir, paths, digest)
+
+
+def make_extension(root, work, rgb, asset_dir, paths, digest):
+    # Reproject the full contiguous strip on the same west/north grid.
+    # Include complete replacement tiles wherever the old eastern edge crosses a tile.
+    expanded = (*BOUNDS[:2], -76.55, BOUNDS[3])
+    warped = work / "extended.tif"
+    run("gdalwarp", "-t_srs", "EPSG:3857", "-te_srs", "EPSG:4326",
+        "-te", *expanded, "-tr", "38.2185141426", "38.2185141426",
+        "-r", "near", "-dstalpha", "-co", "COMPRESS=DEFLATE", rgb, warped)
+    # Fail if any part of our excerpt is outside the source raster.
+    alpha = json.loads(subprocess.check_output(["gdalinfo", "-json", "-stats", str(warped)]))["bands"][-1]
+    if alpha.get("colorInterpretation") != "Alpha" or alpha.get("minimum") != 255:
+        raise ValueError("Preview intersects missing source imagery")
+    tiles_dir = work / "extended"
+    run("gdal2tiles.py", "--xyz", "-z", "7-12", "-w", "none",
+        "--processes=2", "--exclude", warped, tiles_dir)
+    pngs = sorted(p for p in tiles_dir.rglob("*.png") if
+                  re.fullmatch(r"(7|8|9|10|11|12)/\d+/\d+\.png",
+                               p.relative_to(tiles_dir).as_posix()))
+    if not pngs or sum(p.stat().st_size for p in pngs) > MAX_BYTES:
+        raise ValueError("Chart pack missing or exceeds 100 MiB budget")
+    if {p.relative_to(tiles_dir).parts[0] for p in pngs} != set(map(str, range(7, 13))):
+        raise ValueError("Missing zoom levels")
+    entries = {}
+    base = set(paths)
+    with (root / 'NC-East.fapack').open('wb') as out:
+        for png in pngs:
+            rel = png.relative_to(tiles_dir).as_posix()
+            z, x, _ = rel.split('/')
+            if (int(x) + 1) * 360 / 2**int(z) - 180 < BOUNDS[2] - .001:
+                if 'assets/charts/tiles/' + rel not in base:
+                    raise ValueError("Unexpected gap in base pack")
+                continue
+            payload = png.read_bytes()
+            entries[rel] = [len(payload), hashlib.sha256(payload).hexdigest()]
+            out.write(payload)
+        size = out.tell()
+    if not entries or not size:
+        raise ValueError('No extension')
+    catalog = json.loads((root / 'assets/data/packs/NC.json').read_text())['waypoints']
+    controls = {'KJNX', 'KPGV', 'KISO', 'KRWI', 'KEWN'}
+    import math
+    count = 0
+    for row in catalog:
+        lat, lon = row['lat'], row['lon']
+        if not (BOUNDS[2] < lon < expanded[2] and expanded[1] < lat < expanded[3]):
+            continue
+        count += 1
+        for z in range(7, 13):
+            x = int((lon+180)/360 * 2**z)
+            y = int((1-math.asinh(math.tan(math.radians(lat)))/math.pi)/2 * 2**z)
+            if f'{z}/{x}/{y}.png' not in entries:
+                raise ValueError('Missing extension tile ' + row['id'])
+        if row['id'] in controls:
+            controls.remove(row['id'])
+    # Sample the same tile selection as the phone, including the old crop edge.
+    from osgeo import gdal
+    points = {w['id']: (w['lat'], w['lon']) for w in catalog}
+    route = ['KRDU', 'KJNX', 'KPGV', 'KEWN']
+    for z in range(7, 13):
+        last = None
+        for a, b in zip(route, route[1:]):
+            lat0, lon0 = points[a]
+            lat1, lon1 = points[b]
+            for i in range(301):
+                lat = lat0 + (lat1-lat0)*i/300
+                lon = lon0 + (lon1-lon0)*i/300
+                x = int((lon+180)/360 * 2**z * 256)
+                y = int((1-math.asinh(math.tan(math.radians(lat)))/math.pi)/2 * 2**z * 256)
+                key = f'{z}/{x//256}/{y//256}.png'
+                if key != last:
+                    path = (tiles_dir if key in entries else asset_dir/'tiles') / key
+                    ds = gdal.Open(str(path))
+                    if ds is None or ds.RasterCount not in (3,4):
+                        raise ValueError('Missing route imagery: ' + key)
+                    alpha = ds.GetRasterBand(4).ReadAsArray() if ds.RasterCount == 4 else None
+                    last = key
+                if alpha is not None and alpha[y%256, x%256] == 0:
+                    raise ValueError('Transparent route sample: ' + key)
+    print('Route imagery checks passed for KRDU-KJNX-KPGV-KEWN at zooms 7-12')
+    if controls:
+        raise ValueError(str(controls))
+    (asset_dir / 'nc-east.json').write_text(json.dumps(dict(
+        sourceSha256=digest, effective=EFFECTIVE, expires=EXPIRES, bounds=expanded,
+        bytes=size, count=count, tiles=entries)))
+    print(f'NC-East: {count} additional NC entries, {len(entries)} tiles, {size} bytes')
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", default=".")
     parser.add_argument("--archive", help="Local test archive; output is intentionally disabled in app")
     parser.add_argument("--review-dir", help="Generate real-chart ground review PNGs and JSON")
+    parser.add_argument("--regional", action="store_true")
     args = parser.parse_args()
-    build(args.root, args.archive, args.review_dir)
+    build(args.root, args.archive, args.review_dir, args.regional)

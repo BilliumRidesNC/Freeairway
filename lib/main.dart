@@ -1,3 +1,5 @@
+import 'services/east_pack.dart';
+import 'widgets/chart_manager.dart';
 import 'widgets/outline_cache.dart';
 import 'widgets/map_info_panel.dart';
 import 'widgets/route_summary_metrics.dart';
@@ -456,6 +458,9 @@ class _MapScreenState extends State<MapScreen> {
   _SheetTab _activeTab = _SheetTab.route;
   String _basemap = 'street'; // street, sat, sectional
   ChartPack? _chartPack;
+  EastPack? _east;
+  bool get _extended => _east?.installed == true;
+  List<double> get _extentBounds => _extended ? eastBounds : ChartPack.bounds;
   OutlineCache? _outlines;
   AirspacePack? _airspacePack;
   bool _showAirspace = false;
@@ -494,6 +499,7 @@ class _MapScreenState extends State<MapScreen> {
   Future<void> _initApp() async {
     try {
       _chartPack = await ChartPack.load();
+      _east = await EastPack.open();
       _airspacePack = await AirspacePack.load();
       if (_airspacePack != null) _outlines = OutlineCache(_airspacePack!);
       await _loadRegionManifest();
@@ -1279,7 +1285,7 @@ class _MapScreenState extends State<MapScreen> {
               onPositionChanged: (pos, _) {
                 final bounds = pos.visibleBounds;
                 final extent = ChartPack.viewNotice(bounds.southWest.latitude,
-                    bounds.southWest.longitude, bounds.northEast.latitude, bounds.northEast.longitude);
+                    bounds.southWest.longitude, bounds.northEast.latitude, bounds.northEast.longitude, bounds: _extentBounds);
                 final pack = _airspacePack;
                 final outside = pack != null &&
                     (!pack.covers(bounds.southWest) || !pack.covers(bounds.northEast));
@@ -1297,9 +1303,11 @@ class _MapScreenState extends State<MapScreen> {
             children: [
               if (_basemap == 'sectional' && _chartPack != null)
                 TileLayer(
-                  key: const ValueKey('sectional'),
+                  key: ValueKey('sectional-$_extended'),
                   urlTemplate: 'assets/charts/tiles/{z}/{x}/{y}.png',
-                  tileProvider: ChartTileProvider(_chartPack!),
+                  tileProvider: ChartTileProvider(_chartPack!,
+                    folder: _extended ? _east!.live.path : null,
+                    extra: _extended ? _east!.index : null),
                   minNativeZoom: 7,
                   maxNativeZoom: 12,
                 )
@@ -2558,6 +2566,22 @@ class _MapScreenState extends State<MapScreen> {
     );
   }
 
+  Future<void> _manageCharts() async {
+    final show = await Navigator.of(context).push<bool>(MaterialPageRoute(
+      builder: (_) => ChartManager(_chartPack!, _east),
+    ));
+    if (!mounted) return;
+    final b = _mapCtrl.camera.visibleBounds;
+    setState(() {
+      _chartExtent = ChartPack.viewNotice(b.southWest.latitude, b.southWest.longitude,
+          b.northEast.latitude, b.northEast.longitude, bounds: _extentBounds);
+      if (show == true) _basemap = 'sectional';
+    });
+    if (show == true) {
+      _mapCtrl.move(_extended ? const LatLng(35.6, -77.8) : const LatLng(35.6, -79.875), 9.0);
+    }
+  }
+
   void _showLayerSheet() {
     showModalBottomSheet(
       context: context,
@@ -2600,6 +2624,16 @@ class _MapScreenState extends State<MapScreen> {
                     setState(() => _basemap = 'sectional');
                     Navigator.pop(context);
                     _mapCtrl.move(const LatLng(35.6, -79.875), 8.5);
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.offline_pin_outlined),
+                  title: const Text('Regional charts'),
+                  subtitle: Text(_extended ? 'NC East installed' : 'Manage offline sectional packs'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: _chartPack == null ? null : () {
+                    Navigator.pop(context);
+                    _manageCharts();
                   },
                 ),
                 const Divider(),
