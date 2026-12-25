@@ -1,3 +1,4 @@
+import 'aloft_panel.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -9,7 +10,8 @@ import '../services/flight_weather_service.dart';
 class WeatherWaypoint {
   final String id;
   final String? station;
-  const WeatherWaypoint(this.id, this.station);
+  final double? lat, lon;
+  const WeatherWaypoint(this.id, this.station, {this.lat, this.lon});
 }
 
 class FlightWeatherPage extends StatefulWidget {
@@ -159,7 +161,7 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
       body: SafeArea(top: false, child: ListView(padding: const EdgeInsets.all(12), children: [
         const Text('GROUND TEST • NOAA Aviation Weather Center',
             style: TextStyle(color: Colors.amberAccent, fontWeight: FontWeight.bold)),
-        const Text('Station observations and terminal forecasts only. Not a route corridor forecast, ETA forecast, complete weather briefing or flight safety determination.'),
+        const Text('Station reports and optional model point forecasts. Not a route corridor forecast, ETA forecast, complete weather briefing or flight safety determination.'),
         if (widget.demo) const Text('DEMO MODE — live forecasts disabled. Turn off demo mode to retrieve official reports.',
             style: TextStyle(color: Colors.amberAccent)),
         Text('Current METARs: $current / ${_eligible.length} unique eligible stations.'),
@@ -170,12 +172,16 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
           label: Text(_busy ? 'Retrieving…' : _cooldown(_lastRequest) ? 'Refresh (wait 60 sec)' : 'Refresh METARs & TAFs'),
         ),
         if (_error != null) Text(_error!, style: const TextStyle(color: Colors.amberAccent)),
-        for (final waypoint in widget.waypoints) _station(waypoint, now),
+        for (final waypoint in widget.waypoints) ...[
+          _station(waypoint, now),
+          if (!widget.demo && waypoint.lat != null && waypoint.lon != null)
+            AloftPanel(waypoint.id, waypoint.lat!, waypoint.lon!),
+        ],
         const Divider(),
         const Text('Winds / temperatures aloft • NOAA GFA',
             style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
         const Text('NOAA discontinued the legacy U.S. FD wind tables after the NAM model retirement. Use the official graphical forecast for winds and temperature. Select the forecast time and altitude on NOAA’s site.'),
-        const Text('External reference only. Native wind forecasts and automatic navlog input are not available. Internet required.'),
+        const Text('External reference. Automatic navlog input is disabled. Internet required.'),
         OutlinedButton.icon(
           onPressed: widget.demo ? null : _openGfa,
           icon: const Icon(Icons.open_in_new),
