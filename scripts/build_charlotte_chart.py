@@ -19,7 +19,7 @@ SOURCE = "https://aeronav.faa.gov/visual/12-24-2026/sectional-files/Charlotte.zi
 EFFECTIVE = "2026-12-24T09:01:00Z"
 EXPIRES = "2027-02-18T09:01:00Z"
 # west, south, east, north; central NC excerpt, not the entire sectional.
-BOUNDS = (-81.1, 35.1, -78.8, 36.0)
+BOUNDS = (-81.2, 35.0, -78.55, 36.35)
 ASSET_ROOT = Path("assets/charts")
 MAX_BYTES = 100 * 1024 * 1024
 
