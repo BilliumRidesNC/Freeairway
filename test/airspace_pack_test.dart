@@ -33,9 +33,13 @@ void main() {
     final pack = AirspacePack.parse(jsonEncode(fixture()));
     final cache = OutlineCache(pack);
     final view = LatLngBounds(const LatLng(35.7,-80.2), const LatLng(36.1,-80));
-    final first = cache.select(view, {'B'});
+    final classes = {'B'};
+    final first = cache.select(view, classes);
+    classes.clear();
+    expect(cache.select(view, classes).length, 1);
+    final restored = cache.select(view, {'B'});
     expect(first.length, 3);
-    expect(identical(first, cache.select(view, {'B'})), isTrue);
+    expect(identical(restored, cache.select(view, {'B'})), isTrue);
     expect(identical(first.last, cache.select(view, {'C'}).last), isFalse);
     expect(cache.select(view, {}).length, 1);
     final shifted = LatLngBounds(const LatLng(35.1,-77.9), const LatLng(35.3,-77.5));

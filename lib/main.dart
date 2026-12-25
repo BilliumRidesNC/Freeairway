@@ -3,6 +3,7 @@ import 'services/region_chart.dart';
 import 'services/east_pack.dart';
 import 'widgets/chart_manager.dart';
 import 'widgets/outline_cache.dart';
+import 'widgets/render_window.dart';
 import 'widgets/map_info_panel.dart';
 import 'widgets/route_summary_metrics.dart';
 import 'dart:async';
@@ -1416,8 +1417,7 @@ class _MapScreenState extends State<MapScreen> {
                       CircleMarker(point: item.first, radius: 5, color: Colors.amberAccent),
                 ]),
               ],
-              MarkerLayer(
-                markers: orderedWaypoints.map((w) {
+              bufferedMarkers<Waypoint>(orderedWaypoints, (w) => w.pos, (w) {
                   final inRoute = routeIds.contains(w.id);
                   final wx = _weatherFor(w);
                   final c = _catColor(w, wx);
@@ -1479,8 +1479,7 @@ class _MapScreenState extends State<MapScreen> {
                       ),
                     ),
                   );
-                }).toList(),
-              ),
+              }),
             ],
           ),
 
@@ -2650,6 +2649,30 @@ class _MapScreenState extends State<MapScreen> {
     }
   }
 
+  void _selectSectional() {
+    final camera = _mapCtrl.camera;
+    final b = camera.visibleBounds;
+    final extent = coverage(_regions, b.southWest.latitude, b.southWest.longitude,
+        b.northEast.latitude, b.northEast.longitude);
+    setState(() {
+      _basemap = 'sectional';
+      _chartExtent = extent;
+    });
+    Navigator.pop(context);
+    if (!extent.startsWith('Inside')) {
+      final center = camera.center;
+      final nearby = _regions.where((p) => !p.store.installed &&
+          center.longitude >= p.bounds[0] && center.longitude <= p.bounds[2] &&
+          center.latitude >= p.bounds[1] && center.latitude <= p.bounds[3]);
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(SnackBar(
+        content: Text(nearby.isEmpty ? extent : '$extent. Available near center: ${nearby.first.name}'),
+        action: SnackBarAction(label: 'Regional charts', onPressed: _manageCharts),
+      ));
+    }
+  }
+
   void _showLayerSheet() {
     showModalBottomSheet(
       context: context,
@@ -2688,11 +2711,7 @@ class _MapScreenState extends State<MapScreen> {
                   enabled: _chartPack != null,
                   trailing: _basemap == 'sectional'
                       ? const Icon(Icons.check, color: Color(0xFF00E5FF)) : null,
-                  onTap: _chartPack == null ? null : () {
-                    setState(() => _basemap = 'sectional');
-                    Navigator.pop(context);
-                    _mapCtrl.move(const LatLng(35.6, -79.875), 8.5);
-                  },
+                  onTap: _chartPack == null ? null : _selectSectional,
                 ),
                 ListTile(
                   leading: const Icon(Icons.offline_pin_outlined),
