@@ -1,0 +1,81 @@
+name: Southeast sectional feed
+on:
+  schedule:
+    - cron: '47 4,10,16,22 * * *'
+  workflow_dispatch:
+  push:
+    branches: ['phase2/218-southeast']
+    paths: ['scripts/build_southeast.py', 'scripts/sectionals.json', '.github/workflows/southeast.yml']
+permissions:
+  contents: read
+concurrency: southeast-edition
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      tag: ${{ steps.prepare.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          legacy=$(python3 scripts/build_cycle.py tag)
+          tag=se218-${legacy#vfr-}
+          if [[ "$GITHUB_REF" != refs/heads/main && ("$GITHUB_REF" != refs/heads/phase2/218-southeast || "$tag" != se218-20261224) ]]; then exit 0; fi
+          if [[ "$(gh release view "$tag" --json isDraft --jq .isDraft || true)" == false ]]; then exit 0; fi
+          mkdir feed
+          if [[ "$legacy" == vfr-20261224 ]]; then
+            gh release download charts-5bdb94a516ddc40fb9f5d4356aeaa059c3e9454e -p regions.json -O legacy.json
+            echo 'c108865b7de288b78e951605f9a067d4880d67e253c36ddb752fe3924ed543a8  legacy.json' | sha256sum -c -
+          else
+            gh release download "$legacy" -p catalog.json -O legacy.json
+            gh release download "$legacy" -p catalog.sha256
+            echo "$(cat catalog.sha256)  legacy.json" | sha256sum -c -
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - if: steps.prepare.outputs.tag != ''
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y gdal-bin python3-gdal
+          /usr/bin/python3 -m unittest discover -s test -p 'test_sectional_pilot.py' -v
+          /usr/bin/python3 scripts/build_southeast.py "${{ steps.prepare.outputs.tag }}"
+      - if: steps.prepare.outputs.tag != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: checked-southeast
+          path: feed/
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+  publish:
+    needs: build
+    if: needs.build.outputs.tag != ''
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: checked-southeast
+          path: feed
+      - name: Publish only a verified, new ground-test edition
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          set -euo pipefail
+          cd feed
+          sha256sum -c SHA256SUMS
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --target "$GITHUB_SHA" --draft --prerelease --title "Southeast sectional excerpts $TAG" --notes "Ground testing only. Partial chart imagery. Source https://www.faa.gov/air_traffic/flight_info/aeronav/digital_products/vfr/"
+          fi
+          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
+          gh release upload "$TAG" --clobber *.fapack catalog.json catalog.sha256 SHA256SUMS
+          gh release edit "$TAG" --draft=false
+          echo "Index $(cat catalog.sha256)"

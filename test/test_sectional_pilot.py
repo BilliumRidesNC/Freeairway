@@ -17,8 +17,8 @@ class PilotTest(unittest.TestCase):
         self.assertIn('Hawaiian Islands', self.plan['multiPart'])
 
     def test_reject_unreviewed(self):
-        for change in [dict(source='Seattle'), dict(id='georgia'),
-                       dict(bounds=[-86, 35, -84, 36]),
+        for change in [dict(source='Seattle'), dict(source='Jacksonville', bounds=[-84.8,28.2,-81,30.6]), dict(id='georgia'),
+                       dict(bounds=[-88, 35, -84, 36]),
                        dict(bounds=[-85.6, 35.5, -85, 36])]:
             with self.subTest(change=change), self.assertRaises(ValueError):
                 self.plan['pilots'][0].update(change)

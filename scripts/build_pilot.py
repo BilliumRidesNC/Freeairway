@@ -10,12 +10,22 @@ ROOT = Path(__file__).resolve().parents[1]
 PLAN = ROOT / 'scripts' / 'sectionals.json'
 
 
+# Reviewed subwindows only. Keep the Jacksonville inset outside all packs.
+EXPANDED_CUTS = {
+    'Atlanta': (-87.85, 32.06, -81.45, 36.14),
+    'Cincinnati': (-84.9, 36.025, -82.95, 38.6),
+    'New_Orleans': (-87.85, 30.12, -84.82, 32.09),
+    'Jacksonville': (-84.86, 28.12, -80.45, 30.7),
+}
+
+
 def validate(plan):
     names = plan['products']
     if len(names) != 53 or len(set(names)) != len(names):
         raise ValueError('Review FAA product inventory')
     if not set(rt.CUTS) <= {n.replace(' ', '_') for n in names}:
         raise ValueError('Unknown source')
+    seams = [p[2] for p in rt.PACKS]
     used = {'core', 'NC-East', *(p[0] for p in rt.PACKS)}
     for item in plan['pilots']:
         source = item['source']
@@ -25,12 +35,15 @@ def validate(plan):
             raise ValueError('Duplicate or invalid pack id')
         used.add(item['id'])
         w, s, e, n = item['bounds']
-        left, bottom, right, top = rt.CUTS[source]
+        left, bottom, right, top = EXPANDED_CUTS.get(source, rt.CUTS[source])
+        if source == 'Jacksonville' and w < -83.35 and s < 29.45:
+            raise ValueError('Jacksonville inset')
         if not (left <= w < e <= right and bottom <= s < n <= top):
             raise ValueError('Outside reviewed chart face')
         if not any(min(e, b[2]) > max(w, b[0]) and min(n, b[3]) > max(s, b[1])
-                   for _, _, b in rt.PACKS):
-            raise ValueError('Pilot needs a seam with existing coverage')
+                   for b in seams):
+            raise ValueError('Pack needs a seam with existing coverage')
+        seams.append(item['bounds'])
 
 
 def build(item, tmp, out):
