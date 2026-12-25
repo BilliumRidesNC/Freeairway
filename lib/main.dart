@@ -1,3 +1,5 @@
+import 'widgets/outline_cache.dart';
+import 'widgets/map_info_panel.dart';
 import 'widgets/route_summary_metrics.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -454,6 +456,7 @@ class _MapScreenState extends State<MapScreen> {
   _SheetTab _activeTab = _SheetTab.route;
   String _basemap = 'street'; // street, sat, sectional
   ChartPack? _chartPack;
+  OutlineCache? _outlines;
   AirspacePack? _airspacePack;
   bool _showAirspace = false;
   bool _airspaceViewportOutside = false;
@@ -492,6 +495,7 @@ class _MapScreenState extends State<MapScreen> {
     try {
       _chartPack = await ChartPack.load();
       _airspacePack = await AirspacePack.load();
+      if (_airspacePack != null) _outlines = OutlineCache(_airspacePack!);
       await _loadRegionManifest();
       await _loadPersistedState();
     } catch (_) {
@@ -1306,11 +1310,7 @@ class _MapScreenState extends State<MapScreen> {
                   userAgentPackageName: 'com.billium.freeairway',
                 ),
               if (_showAirspace && _airspacePack != null && _zoom >= _airspaceMinZoom)
-                PolylineLayer(
-                  // Display-only pixel simplification; point inspection uses full source rings.
-                  simplificationTolerance: 0.3,
-                  polylines: _airspaceOutlines(),
-                ),
+                Builder(builder: (context) => _outlines!.layer(context, _airspaceClasses)),
               if (_route.length >= 2)
                 PolylineLayer(
                   polylines: [
@@ -1572,12 +1572,26 @@ class _MapScreenState extends State<MapScreen> {
     final now = DateTime.now().toUtc();
     final inWindow = !_databaseLoading && _databaseLoadIssue == null &&
         databaseCurrency(_nasrCycle, now) == DatabaseCurrency.withinCycle;
-    return Container(
-      margin: const EdgeInsets.only(bottom: 6),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(color: const Color(0xEE0A0F14),
-        borderRadius: BorderRadius.circular(6)),
-      child: Column(
+    final chart = _chartPack;
+    final air = _airspacePack;
+    final summary = [
+      if (!inWindow) _databaseStatus,
+      if (_basemap == 'sectional' && chart != null) ...[
+        if (chart.currency(now) != 'WITHIN PUBLISHED DATES') 'Chart: ${chart.currency(now)}',
+        _chartExtent.startsWith('Inside') ? 'FAA Charlotte • Ground test' : _chartExtent,
+      ] else if (_basemap == 'sectional') 'Chart unavailable'
+      else if (_basemap == 'sat') '© Esri World Imagery'
+      else '© OpenStreetMap contributors',
+      if (_showAirspace && air == null) 'Airspace unavailable',
+      if (_showAirspace && air != null) ...[
+        if (now.isBefore(air.effective) || !now.isBefore(air.expires)) air.notice(now).split('\n').first,
+        if (_airspaceViewportOutside) 'Incomplete airspace coverage',
+        _zoom < _airspaceMinZoom ? 'Zoom in for B/C/D only' : 'B/C/D only • Amber: possible overlap',
+      ],
+    ].join('\n');
+    return MapInfoPanel(
+      summary: summary,
+      details: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
@@ -2498,44 +2512,6 @@ class _MapScreenState extends State<MapScreen> {
         ],
       );
 
-  Color _airspaceColor(String cls) => switch (cls) {
-    'B' => const Color(0xFF4D9BFF),
-    'C' => const Color(0xFFCF62B4),
-    _ => const Color(0xFF4D9BFF),
-  };
-
-  List<Polyline> _airspaceOutlines() {
-    final pack = _airspacePack!;
-    return [
-      Polyline(
-        points: [
-          LatLng(pack.bounds[1], pack.bounds[0]),
-          LatLng(pack.bounds[1], pack.bounds[2]),
-          LatLng(pack.bounds[3], pack.bounds[2]),
-          LatLng(pack.bounds[3], pack.bounds[0]),
-          LatLng(pack.bounds[1], pack.bounds[0]),
-        ],
-        color: Colors.grey,
-        strokeWidth: 1.5,
-        pattern: const StrokePattern.dotted(),
-      ),
-      for (final feature in pack.features)
-        if (_airspaceClasses.contains(feature.airspaceClass))
-          for (final polygon in feature.polygons)
-            for (final ring in polygon)
-              Polyline(
-                points: ring,
-                color: feature.exclusion ? Colors.amber : _airspaceColor(feature.airspaceClass),
-                strokeWidth: 2.5,
-                borderStrokeWidth: 0.6,
-                borderColor: Colors.black54,
-                pattern: feature.exclusion ? const StrokePattern.dotted()
-                    : feature.airspaceClass == 'D' ? StrokePattern.dashed(segments: const [8, 5])
-                    : const StrokePattern.solid(),
-              ),
-    ];
-  }
-
   void _showAirspaceDetails(LatLng point) {
     final pack = _airspacePack;
     if (pack == null || !pack.covers(point)) {
@@ -2567,7 +2543,7 @@ class _MapScreenState extends State<MapScreen> {
                 for (final feature in matches) ...[
                   const Divider(),
                   Text('Class ${feature.airspaceClass} • ${feature.name}',
-                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: _airspaceColor(feature.airspaceClass))),
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: airspaceColor(feature.airspaceClass))),
                   if (feature.exclusion) const Text('FAA exclusion record — not an included airspace volume', style: TextStyle(color: Colors.amberAccent)),
                   Text('Lower: ${feature.lower}'),
                   Text('Upper: ${feature.upper}'),

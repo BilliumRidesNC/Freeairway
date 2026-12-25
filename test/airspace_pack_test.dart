@@ -1,3 +1,7 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:freeairway/widgets/outline_cache.dart';
+import 'package:freeairway/widgets/map_info_panel.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
@@ -25,10 +29,46 @@ Map<String, dynamic> fixture() => {
 };
 
 void main() {
+  test('buffered bounds reuse rings, retain holes and respect class changes', () {
+    final pack = AirspacePack.parse(jsonEncode(fixture()));
+    final cache = OutlineCache(pack);
+    final view = LatLngBounds(const LatLng(35.7,-80.2), const LatLng(36.1,-80));
+    final first = cache.select(view, {'B'});
+    expect(first.length, 3);
+    expect(identical(first, cache.select(view, {'B'})), isTrue);
+    expect(identical(first.last, cache.select(view, {'C'}).last), isFalse);
+    expect(cache.select(view, {}).length, 1);
+    final shifted = LatLngBounds(const LatLng(35.1,-77.9), const LatLng(35.3,-77.5));
+    expect(cache.select(shifted, {'B','C'}).length, 3);
+    expect(identical(first.last, cache.select(view, {'B'}).last), isTrue);
+    expect(pack.at(const LatLng(36,-80), {'B'}), isEmpty);
+  });
+
+  testWidgets('compact notices expand and collapse without losing warnings', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: Align(
+      alignment: Alignment.bottomRight,
+      child: MapInfoPanel(summary: 'PARTIAL CHART', details: Text('Full details'))))));
+    expect(find.text('Full details'), findsNothing);
+    await tester.tap(find.text('PARTIAL CHART'));
+    await tester.pumpAndSettle();
+    expect(find.text('Full details'), findsOneWidget);
+    await tester.tap(find.text('Map information'));
+    await tester.pumpAndSettle();
+    expect(find.text('PARTIAL CHART'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
   final generated = File('assets/data/airspace_preview.json.gz');
   test('generated FAA pack decodes and matches audited counts and control points', () {
     final raw = utf8.decode(gzip.decode(generated.readAsBytesSync()));
     final pack = AirspacePack.parse(raw);
+    final all = pack.features.expand((f) => f.polygons).expand((p) => p)
+        .fold<int>(0, (n, ring) => n + ring.length);
+    final local = OutlineCache(pack).select(
+        LatLngBounds(const LatLng(35.1,-81.1), const LatLng(36.2,-79.5)), {'B','C','D'});
+    final kept = local.skip(1).fold<int>(0, (n, line) => n + line.points.length);
+    expect(kept, greaterThan(0));
+    expect(kept, lessThan(all ~/ 2));
+    debugPrint('Regional outline sample: $kept of $all vertices');
     final expanded = pack.bounds[0] == -87.25;
     final counts = expanded ? {'B': 65, 'C': 80, 'D': 106} : {'B': 20, 'C': 29, 'D': 30};
     expect(pack.features.length, counts.values.reduce((a,b) => a+b));

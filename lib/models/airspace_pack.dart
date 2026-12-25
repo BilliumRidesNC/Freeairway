@@ -64,13 +64,16 @@ class AirspacePack {
       covers(p) ? features.where((f) => classes.contains(f.airspaceClass) && f.contains(p)) : const [];
 }
 
+typedef RingBox = ({double south, double north, double west, double east});
+
 class AirspaceFeature {
+  final List<RingBox> boxes;
   final String id, name, airspaceClass, lower, upper, hours, remarks;
   final bool exclusion;
   final List<List<List<LatLng>>> polygons;
 
   AirspaceFeature._(this.id, this.name, this.airspaceClass, this.lower, this.upper,
-      this.hours, this.remarks, this.exclusion, this.polygons);
+      this.hours, this.remarks, this.exclusion, this.polygons, this.boxes);
 
   factory AirspaceFeature.fromJson(Map<String, dynamic> json) {
     final cls = json['class'] as String;
@@ -84,7 +87,10 @@ class AirspaceFeature {
       'MultiPolygon' => coordinates,
       _ => throw const FormatException('Unsupported airspace geometry'),
     };
+    // Computed once in the decoder isolate, in polygon/ring order.
+    final boxes = <RingBox>[];
     final polygons = parts.map((part) => (part as List).map((ring) {
+      double south = 90, north = -90, west = 180, east = -180;
       final points = (ring as List).map((coord) {
         final xy = coord as List;
         final lon = (xy[0] as num).toDouble();
@@ -92,11 +98,16 @@ class AirspaceFeature {
         if (!lat.isFinite || !lon.isFinite || lat.abs() > 90 || lon.abs() > 180) {
           throw const FormatException('Invalid airspace coordinate');
         }
+        if (lat < south) south = lat;
+        if (lat > north) north = lat;
+        if (lon < west) west = lon;
+        if (lon > east) east = lon;
         return LatLng(lat, lon);
       }).toList();
       if (points.length < 4 || points.first.latitude != points.last.latitude || points.first.longitude != points.last.longitude) {
         throw const FormatException('Unclosed airspace ring');
       }
+      boxes.add((south: south, north: north, west: west, east: east));
       return points;
     }).toList()).toList();
     if (polygons.isEmpty || polygons.any((p) => p.isEmpty)) {
@@ -104,7 +115,7 @@ class AirspaceFeature {
     }
     return AirspaceFeature._(json['id'] as String, json['name'] as String, cls,
         json['lower'] as String, json['upper'] as String, json['hours'] as String,
-        json['remarks'] as String, json['exclusion'] as bool, polygons);
+        json['remarks'] as String, json['exclusion'] as bool, polygons, List.unmodifiable(boxes));
   }
 
   /// A boundary crossing is ambiguous in a display-only preview; no clearance
