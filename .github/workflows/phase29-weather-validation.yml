@@ -1,7 +1,7 @@
-name: Phase 2.11 regional validation APK
+name: Phase 2.12 map performance validation APK
 on:
   push:
-    branches: ['phase2/regional-coverage']
+    branches: ['phase2/map-performance']
   workflow_dispatch:
 permissions:
   contents: read
@@ -85,7 +85,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: FreeAirway-Phase211-Regional-APK
+          name: FreeAirway-Phase212-Map-APK
           path: build/app/outputs/flutter-apk/app-debug.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
