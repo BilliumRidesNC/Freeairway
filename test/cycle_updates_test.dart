@@ -8,6 +8,8 @@ import 'package:http/testing.dart';
 import 'package:freeairway/models/chart_pack.dart';
 import 'package:freeairway/services/cycle_updates.dart';
 
+import 'package:freeairway/services/region_chart.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final start=anchor.add(interval);
@@ -46,6 +48,8 @@ void main() {
     final requests=<String>[];
     final previous=Edition.parse(dir,tag,raw).regions;
     previous.first.store.installed=true;
+    previous.add(RegionChart('Preview', 'tennessee', tag,
+        [-85.65,34.9,-83.4,36.05], previous.first.store, importOnly: true));
     final base=ChartPack.edition(anchor,start,null,{});
     CycleUpdates make(ConnectivityResult type) => CycleUpdates(
       clock:()=>start,testRoot:dir,
@@ -74,6 +78,8 @@ void main() {
     expect(offline.current!.regions.where((p)=>p.store.installed).single.id,'NC-East');
     expect(requests.where((s)=>s=='core.fapack'),hasLength(1));
     expect(requests, isNot(contains('coast.fapack')));
+    expect(requests, isNot(contains('tennessee.fapack')));
+    expect(offline.current!.regions.any((p) => p.importOnly), isFalse);
     final n=requests.length;
     await offline.check(offline.current!.chart,offline.current!.regions,manual:true);
     expect(requests.length,n);

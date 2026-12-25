@@ -92,6 +92,10 @@ class _ChartManagerState extends State<ChartManager> {
         Text(pack.name, style: Theme.of(context).textTheme.titleMedium),
         Text('${size(store.bytes)} • ${store.count} catalog points • ${installed ? "Offline" : store.damaged ? "Needs repair" : "Available"}',
           style: TextStyle(color: installed ? Colors.cyanAccent : Colors.white70, fontSize: 12)),
+        if (pack.importOnly)
+          const Text('Test import only • Not included in automatic updates. '
+              'Unavailable after the next chart change. Chart imagery only.',
+              style: TextStyle(color: Colors.amberAccent)),
         if (selected) ...[
           const SizedBox(height: 8),
           LinearProgressIndicator(value: downloading ? received / store.bytes : null),
@@ -105,7 +109,7 @@ class _ChartManagerState extends State<ChartManager> {
             TextButton(onPressed: busy ? null : () => change(pack, 'remove'), child: const Text('Remove')),
           if (!installed)
             TextButton(onPressed: busy ? null : () => change(pack, 'import'), child: const Text('Import')),
-          FilledButton.icon(
+          if (installed || !pack.importOnly) FilledButton.icon(
             onPressed: busy ? null : () {
               if (installed) {
                 Navigator.pop(context, pack);

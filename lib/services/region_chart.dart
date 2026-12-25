@@ -10,11 +10,14 @@ class RegionChart {
   final String name, id, tag;
   final List<double> bounds;
   final EastPack store;
-  RegionChart(this.name, this.id, this.tag, this.bounds, this.store);
+  final bool importOnly;
+  RegionChart(this.name, this.id, this.tag, this.bounds, this.store,
+      {this.importOnly = false});
 
   Uri get url => Uri.https('github.com', '/BilliumRidesNC/Freeairway/releases/download/$tag/$id.fapack');
 
   Future<void> download(http.Client client, void Function(int) progress) async {
+    if (importOnly) throw const FormatException('Import-only pilot');
     final response = await client.send(http.Request('GET', url)).timeout(const Duration(seconds: 45));
     if (response.statusCode != 200 || (response.contentLength != null && response.contentLength != store.bytes)) {
       throw const HttpException('Pack unavailable');
@@ -43,7 +46,7 @@ class RegionChart {
       final store = EastPack(Directory('${root.path}/regional/$id'), item['tiles'], item['bytes'], item['count']);
       await store.restore();
       result.add(RegionChart(item['name'], id, doc['tag'],
-          (item['bounds'] as List).map((e) => (e as num).toDouble()).toList(), store));
+          (item['bounds'] as List).map((e) => (e as num).toDouble()).toList(), store, importOnly: item['importOnly'] == true));
     }
     return result;
   }
