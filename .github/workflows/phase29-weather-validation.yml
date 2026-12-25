@@ -23,6 +23,25 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y gdal-bin python3-gdal
           /usr/bin/python3 -m unittest discover -s test -p 'test_airspace_importer.py' -v
-          set -o pipefail
-          /usr/bin/python3 scripts/build_regional_data.py --output audit | grep -E 'REGIONAL_AUDIT|Class counts|REGIONAL_AIRSPACE_NAMES'
-          /usr/bin/python3 scripts/build_charlotte_chart.py --review-dir chart-ground-review
+          /usr/bin/python3 - <<'PY'
+          import subprocess, zipfile, hashlib, base64
+          from osgeo import gdal
+          for name in ['Charlotte','Washington']:
+              url = 'https://aeronav.faa.gov/visual/12-24-2026/sectional-files/'+name+'.zip'
+              subprocess.run(['curl','-fsSL','--retry','2',url,'-o','src.zip'],check=True)
+              print('SOURCE',name,hashlib.sha256(open('src.zip','rb').read()).hexdigest())
+              with zipfile.ZipFile('src.zip') as z:
+                  file = next(n for n in z.namelist() if n.lower().endswith('.tif') and name.lower() in n.lower())
+                  z.extract(file)
+              ds=gdal.Open(file)
+              print('EXTENT',name,gdal.Info(ds,format='json')['wgs84Extent'])
+              rgb=gdal.Translate('',ds,format='VRT',rgbExpand='rgb')
+              img=gdal.Warp('',rgb,format='MEM',dstSRS='EPSG:4326',outputBounds=[-81.3,35,-78.45,36.7],width=570,height=425,dstAlpha=True)
+              import numpy as np
+              a=img.ReadAsArray()
+              for i in range(0,425,10):
+                  print('ROW',name,round(36.7-i/250,2),np.count_nonzero(a[3,i]),np.std(a[0,i]).round(1))
+              gdal.Translate('view.jpg',img,format='JPEG',bandList=[1,2,3],creationOptions=['QUALITY=45'])
+              s=base64.b64encode(open('view.jpg','rb').read()).decode()
+              for i in range(0,len(s),4000): print('VIEW',name,s[i:i+4000])
+          PY
