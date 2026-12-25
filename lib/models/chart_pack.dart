@@ -74,9 +74,9 @@ class ChartPack {
   }
 
   String notice(DateTime now, {String extent = 'Blank areas: no chart coverage.'}) =>
-      'FAA Charlotte • ${currency(now)}\n'
+      'FAA VFR excerpts • ${currency(now)}\n'
       '24 Dec 2026–18 Feb 2027 (0901Z)\n'
-      'CLT • Triad • RDU • Ground test only\n'
+      'Partial coverage • Ground test only\n'
       '$extent';
 
   bool containsTile(int z, int x, int y) =>
@@ -85,7 +85,8 @@ class ChartPack {
 
 /// Missing tiles deliberately do not fall back to a non-aeronautical map.
 class ChartTileProvider extends TileProvider {
-  ChartTileProvider(this.pack, {this.folder, this.extra});
+  ChartTileProvider(this.pack, {this.folder, this.extra, this.overlay = false});
+  final bool overlay;
   final String? folder;
   final Map<String, dynamic>? extra;
   final ChartPack pack;
@@ -101,7 +102,7 @@ class ChartTileProvider extends TileProvider {
     if (folder != null && extra?.containsKey(key) == true) {
       return FileImage(File('$folder/$key'));
     }
-    if (!pack.containsTile(z, x, y)) return _blank;
+    if (overlay || !pack.containsTile(z, x, y)) return _blank;
     return AssetImage('assets/charts/tiles/$z/$x/$y.png');
   }
 }

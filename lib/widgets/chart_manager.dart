@@ -1,95 +1,138 @@
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import '../models/chart_pack.dart';
-import '../services/east_pack.dart';
+import '../services/region_chart.dart';
 
 class ChartManager extends StatefulWidget {
   final ChartPack base;
-  final EastPack? east;
-  const ChartManager(this.base, this.east, {super.key});
+  final List<RegionChart> regions;
+  const ChartManager(this.base, this.regions, {super.key});
 
   @override
   State<ChartManager> createState() => _ChartManagerState();
 }
 
 class _ChartManagerState extends State<ChartManager> {
-  bool busy = false;
-  String? message;
+  RegionChart? active;
+  http.Client? client;
+  int received = 0;
+  bool cancelled = false;
+  bool get busy => active != null;
+  String size(int n) => '${(n / 1048576).toStringAsFixed(1)} MiB';
 
-  Future<void> change(EastPack pack, bool remove) async {
+  @override
+  void dispose() {
+    client?.close();
+    super.dispose();
+  }
+
+  Future<void> change(RegionChart pack, String action) async {
     if (busy) return;
-    setState(() { busy = true; message = null; });
+    setState(() { active = pack; received = 0; cancelled = false; });
+    String? message;
     try {
-      if (remove) {
+      if (action == 'remove') {
         final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
-          title: const Text('Remove NC East?'),
-          content: const Text('The original Charlotte excerpt and saved routes will stay on this device.'),
+          title: Text('Remove ${pack.name}?'),
+          content: const Text('The included Charlotte chart, other packs and saved routes will stay on this device.'),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
             TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Remove')),
           ],
         ));
         if (ok != true) return;
-        await pack.remove();
-        message = 'NC East removed. The bundled map is still available.';
+        await pack.store.remove();
+        message = '${pack.name} removed.';
       } else {
-        final file = await openFile();
-        if (file == null) return;
-        await pack.install(file.openRead());
-        message = 'Verified and installed. Choose View sectional to open the map.';
+        if (action == 'import') {
+          final file = await openFile();
+          if (file == null) return;
+          await pack.store.install(file.openRead());
+        } else {
+          client = http.Client();
+          await pack.download(client!, (bytes) {
+            if (cancelled) throw const FormatException();
+            if (mounted && (bytes == pack.store.bytes || bytes - received >= 512 * 1024)) {
+              setState(() => received = bytes);
+            }
+          });
+        }
+        message = '${pack.name} verified and ready offline.';
       }
     } on FormatException {
-      message = 'File does not match this build. Extract NC-East.fapack from the matching ZIP and try again.';
+      message = 'Verification failed. Use the matching chart file for this build.';
     } catch (_) {
-      message = 'Could not complete the change. Check free storage and file access.';
+      message = 'Could not complete the change. Check connection and free space, then retry.';
     } finally {
-      if (mounted) setState(() => busy = false);
+      client?.close();
+      client = null;
+      if (mounted) {
+        if (cancelled) message = 'Download cancelled.';
+        setState(() => active = null);
+        if (message != null) {
+          ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(SnackBar(content: Text(message)));
+        }
+      }
     }
+  }
+
+  Widget card(RegionChart pack) {
+    final store = pack.store;
+    final installed = store.installed;
+    final selected = active == pack;
+    final downloading = selected && client != null && received < store.bytes;
+    return Card(child: Padding(padding: const EdgeInsets.fromLTRB(16,12,10,8),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text(pack.name, style: Theme.of(context).textTheme.titleMedium),
+        Text('${size(store.bytes)} • ${store.count} catalog points • ${installed ? "Offline" : store.damaged ? "Needs repair" : "Available"}',
+          style: TextStyle(color: installed ? Colors.cyanAccent : Colors.white70, fontSize: 12)),
+        if (selected) ...[
+          const SizedBox(height: 8),
+          LinearProgressIndicator(value: downloading ? received / store.bytes : null),
+          if (downloading) TextButton(onPressed: () {
+            cancelled = true;
+            client?.close();
+          }, child: Text('Cancel • ${size(received)} received'))
+          else const Text('Updating offline charts…'),
+        ] else Wrap(alignment: WrapAlignment.end, spacing: 8, children: [
+          if (installed || store.damaged)
+            TextButton(onPressed: busy ? null : () => change(pack, 'remove'), child: const Text('Remove')),
+          if (!installed)
+            TextButton(onPressed: busy ? null : () => change(pack, 'import'), child: const Text('Import')),
+          FilledButton.icon(
+            onPressed: busy ? null : () {
+              if (installed) {
+                Navigator.pop(context, pack);
+              } else {
+                change(pack,'download');
+              }
+            },
+            icon: Icon(installed ? Icons.map_outlined : Icons.download_outlined, size: 18),
+            label: Text(installed ? 'View chart' : 'Download'),
+          ),
+        ]),
+      ]),
+    ));
   }
 
   @override
   Widget build(BuildContext context) {
-    final pack = widget.east;
-    final now = DateTime.now().toUtc();
-    return PopScope(
-      canPop: !busy,
-      child: Scaffold(
-        appBar: AppBar(title: const Text('Regional charts')),
-        body: SafeArea(child: ListView(padding: const EdgeInsets.all(16), children: [
-          Text('FAA Charlotte • ${widget.base.currency(now)}', style: const TextStyle(color: Colors.amberAccent)),
-          const Text('24 Dec 2026 – 18 Feb 2027 • 0901Z\nGround test only. Both excerpts use the same edition.'),
-          const SizedBox(height: 18),
-          const Card(child: ListTile(
-            leading: Icon(Icons.lock_outline),
-            title: Text('Charlotte • Triad • Raleigh'),
-            subtitle: Text('Included with FreeAirway • Always offline'),
-          )),
-          if (pack == null) const Text('Extension index unavailable. Bundled chart only.')
-          else Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text('NC East', style: Theme.of(context).textTheme.titleLarge),
-              Text('${pack.installed ? "Installed" : pack.damaged ? "Needs repair" : "Optional"} • ${(pack.bytes / 1048576).toStringAsFixed(1)} MiB'),
-              const SizedBox(height: 8),
-              Text('Raleigh toward Greenville and New Bern • ${pack.count} additional NC catalog points inside the excerpt.'),
-              const Text('35.0–36.2° N • Extends east to 76.55° W. Partial coverage only.'),
-              const SizedBox(height: 12),
-              if (!pack.installed) const Text('Extract NC-East.fapack from this build’s chart ZIP. Allow twice the pack size for installation.'),
-              if (busy) const LinearProgressIndicator()
-              else ...[
-                if (!pack.installed) FilledButton.icon(onPressed: () => change(pack, false),
-                  icon: const Icon(Icons.file_open_outlined), label: const Text('Import NC-East.fapack')),
-                if (pack.installed || pack.damaged)
-                  TextButton(onPressed: () => change(pack, true), child: const Text('Remove NC East')),
-              ],
-              if (message != null) Text(message!, style: const TextStyle(color: Colors.amberAccent)),
-            ],
-          ))),
-          OutlinedButton(onPressed: busy ? null : () => Navigator.pop(context, true),
-            child: const Text('View sectional')),
-          const Text('Updates require the matching app build and chart file. Blank areas have no sectional coverage.'),
-        ])),
-      ),
-    );
+    final total = widget.regions.where((r) => r.store.installed).fold<int>(0,(n,r) => n + r.store.bytes);
+    return PopScope(canPop: !busy, child: Scaffold(
+      appBar: AppBar(title: const Text('Regional charts')),
+      body: SafeArea(child: ListView(padding: const EdgeInsets.all(14), children: [
+        Text('FAA VFR excerpts • ${widget.base.currency(DateTime.now().toUtc())}',
+          style: const TextStyle(color: Colors.amberAccent)),
+        const Text('24 Dec 2026 – 18 Feb 2027 • 0901Z\nGround testing only. Partial coverage. Updates require a matching build.'),
+        const SizedBox(height: 12),
+        Text('${size(total)} of optional charts installed', style: const TextStyle(fontWeight: FontWeight.bold)),
+        const Text('Use Wi-Fi. Allow twice the listed size during installation. Regions overlap.'),
+        const Card(child: ListTile(leading: Icon(Icons.lock_outline),
+          title: Text('Charlotte • Triad • Raleigh'), subtitle: Text('Included • Always offline'))),
+        if (widget.regions.isEmpty) const Text('Chart catalog unavailable. Bundled chart only.'),
+        for (final pack in widget.regions) card(pack),
+      ])),
+    ));
   }
 }
