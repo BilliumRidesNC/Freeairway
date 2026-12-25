@@ -1,0 +1,37 @@
+name: Phase 2.14 sectional pack production
+on:
+  push:
+    branches: ['phase2/chart-downloads']
+    paths: ['scripts/regional_tiles.py', '.github/workflows/regional-tiles.yml']
+permissions:
+  contents: write
+jobs:
+  chart-packs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install raster tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gdal-bin python3-gdal
+      - name: Verify FAA archives and audit six zoom levels
+        run: |
+          /usr/bin/python3 scripts/build_charlotte_chart.py --regional
+          /usr/bin/python3 scripts/regional_tiles.py
+      - name: Publish only verified chart assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="charts-$GITHUB_SHA"
+          gh release create "$tag" --target "$GITHUB_SHA" --prerelease --draft --title "Regional VFR excerpts • 24 Dec 2026 • Android ground test" --notes "Partial FAA sectional excerpts for FreeAirway ground testing only. Derived imagery, not for navigation. Requires the matching app index. Effective 2026-12-24 0901Z to 2027-02-18 0901Z. Source https://www.faa.gov/air_traffic/flight_info/aeronav/digital_products/vfr/"
+          gh release upload "$tag" *.fapack regions.json nc-east.json
+          gh release edit "$tag" --draft=false
+      - name: Check public file delivery without credentials
+        run: |
+          for f in *.fapack regions.json nc-east.json; do
+            curl -fsSL --retry 4 --retry-all-errors --range 0-1023 "https://github.com/$GITHUB_REPOSITORY/releases/download/charts-$GITHUB_SHA/$f" -o /tmp/sample
+            cmp -n 1024 "$f" /tmp/sample
+          done
