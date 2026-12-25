@@ -34,28 +34,38 @@ void main() {
   });
   final file = File('assets/charts/regions.json');
   final pilot = File('tennessee.fapack');
-  test('pilot imports, reopens offline and removes without a release URL', () async {
+  test('Southeast pack downloads, reopens offline and removes', () async {
     final doc = jsonDecode(await file.readAsString());
-    final item = (doc['regions'] as List).singleWhere((v) => v['importOnly'] == true);
+    final item = (doc['regions'] as List).singleWhere((v) => v['id'] == 'tennessee');
     expect(item['id'], 'tennessee');
     final root = await Directory.systemTemp.createTemp();
     addTearDown(() => root.delete(recursive: true));
     EastPack open() => EastPack(root,item['tiles'],item['bytes'],item['count']);
-    await open().install(pilot.openRead());
+    final bounds = (item['bounds'] as List).cast<double>();
+    final request = RegionChart(item['name'], item['id'], item['release'], bounds, open());
+    await request.download(MockClient((req) async {
+      expect(req.url.pathSegments, contains(doc['southeast']));
+      return http.Response.bytes(await pilot.readAsBytes(), 200);
+    }), (_) {});
     final restored = open();
     await restored.restore();
     expect(restored.installed, isTrue);
-    final p = RegionChart(item['name'],item['id'],doc['tag'],
-        (item['bounds'] as List).cast<double>(),restored,importOnly:true);
+    final p = RegionChart(item['name'], item['id'], item['release'], bounds, restored);
     expect(coverage([p],35.0,-85.3,35.95,-83.9),startsWith('Inside'));
-    await expectLater(p.download(MockClient((_) async => fail('Network access')),
-        (_) {}), throwsFormatException);
+    expect(p.url.pathSegments.last, 'tennessee.fapack');
     await restored.remove();
     expect(coverage([p],35.0,-85.3,35.95,-83.9),startsWith('OUTSIDE'));
   },skip: !pilot.existsSync());
   test('public regional index matches downloaded pack and reopens offline', () async {
     final doc = jsonDecode(await file.readAsString());
-    final published = (doc['regions'] as List).where((v) => v['importOnly'] != true);
+    final published = (doc['regions'] as List).where((v) => v['release'] == null);
+    if (doc['southeast'] != null) {
+      final extras = (doc['regions'] as List).where((v) => v['release'] == doc['southeast']);
+      expect(extras.map((v) => v['id']), unorderedEquals(southeastBounds.keys));
+      for (final e in extras) {
+        expect(e['bounds'], southeastBounds[e['id']]);
+      }
+    }
     expect(published.map((v) => v['id']), unorderedEquals([
       'mountains','piedmont','coast','carolina','georgia','south','valley','capital',
     ]));

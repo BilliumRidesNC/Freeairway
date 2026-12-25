@@ -23,7 +23,12 @@ void main() {
   final doc={
     'effective':start.toIso8601String(), 'expires':start.add(interval).toIso8601String(),
     'sources':{for (var i=0;i<6;i++) '$i':tile},
-    'tag':tag,'core':pack('core'),'regions':ids.map(pack).toList(),
+    'tag':tag,'core':pack('core'),'southeast':expandedTag(tag),
+    'regions':[
+      ...ids.map(pack),
+      for (final e in southeastBounds.entries)
+        {...pack(e.key),'bounds':e.value,'release':expandedTag(tag)},
+    ],
   };
   test('cycle flips exactly at 0901Z and skips missed cycles', () {
     expect(tag,'vfr-20270218');
@@ -32,12 +37,21 @@ void main() {
     expect(cycleStart(start.add(const Duration(days:115))),start.add(interval*2));
     for(final bad in [
       {...doc,'tag':'other'},
+      {...doc,'southeast':'se218-20000101'},
+      {...doc,'regions':ids.map(pack).toList()},
       {...doc,'regions':[]},
       {...doc,'expires':start.toIso8601String()},
       {...doc,'core':{...pack('core'),'tiles':{'../bad':[6,tile]}}},
     ]) {
       expect(()=>Edition.parse(Directory.systemTemp,tag,jsonEncode(bad)),throwsFormatException);
     }
+  });
+
+  test('legacy editions still restore with original pack URLs', () {
+    final legacy = {...doc,'regions':ids.map(pack).toList()}..remove('southeast');
+    final old = Edition.parse(Directory.systemTemp,tag,jsonEncode(legacy));
+    expect(old.regions, hasLength(9));
+    expect(old.regions.every((r) => r.tag == tag), isTrue);
   });
 
   test('Wi-Fi only, interrupted transfer, retry, atomic switch and offline restore', () async {
@@ -48,8 +62,7 @@ void main() {
     final requests=<String>[];
     final previous=Edition.parse(dir,tag,raw).regions;
     previous.first.store.installed=true;
-    previous.add(RegionChart('Preview', 'tennessee', tag,
-        [-85.65,34.9,-83.4,36.05], previous.first.store, importOnly: true));
+    previous.firstWhere((p) => p.id == 'tennessee').store.installed = true;
     final base=ChartPack.edition(anchor,start,null,{});
     CycleUpdates make(ConnectivityResult type) => CycleUpdates(
       clock:()=>start,testRoot:dir,
@@ -57,9 +70,14 @@ void main() {
       clientFactory:()=>MockClient((req) async {
         final name=req.url.pathSegments.last;
         requests.add(name);
+        if (name.startsWith('catalog.') || name == 'tennessee.fapack') {
+          expect(req.url.pathSegments, contains(expandedTag(tag)));
+        } else {
+          expect(req.url.pathSegments, contains(tag));
+        }
         if (name=='catalog.json') return http.Response(raw,200);
         if (name=='catalog.sha256') return http.Response(sha256.convert(utf8.encode(raw)).toString(),200);
-        if (fail && name=='NC-East.fapack') return http.Response('partial',503);
+        if (fail && name=='tennessee.fapack') return http.Response('partial',503);
         return http.Response.bytes(List.filled(6,42),200);
       }),
     );
@@ -75,10 +93,10 @@ void main() {
     final offline=make(ConnectivityResult.none);
     await offline.restore();
     expect(offline.current!.chart.effective,start);
-    expect(offline.current!.regions.where((p)=>p.store.installed).single.id,'NC-East');
+    expect(offline.current!.regions.where((p)=>p.store.installed).map((p) => p.id), unorderedEquals(['NC-East','tennessee']));
     expect(requests.where((s)=>s=='core.fapack'),hasLength(1));
     expect(requests, isNot(contains('coast.fapack')));
-    expect(requests, isNot(contains('tennessee.fapack')));
+    expect(requests.where((s) => s == 'tennessee.fapack'),hasLength(2));
     expect(offline.current!.regions.any((p) => p.importOnly), isFalse);
     final n=requests.length;
     await offline.check(offline.current!.chart,offline.current!.regions,manual:true);

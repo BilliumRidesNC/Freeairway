@@ -17,6 +17,8 @@ final anchor = DateTime.parse(ChartPack.effectiveStamp);
 DateTime cycleStart(DateTime now) => anchor.add(interval * (now.toUtc().difference(anchor).inSeconds / interval.inSeconds).floor());
 String tagFor(DateTime date) => 'vfr-${date.toUtc().toIso8601String().substring(0,10).replaceAll("-","")}';
 
+String expandedTag(String tag) => tag.replaceFirst('vfr-', 'se218-');
+
 class Edition {
   final DateTime start;
   final RegionChart core;
@@ -33,6 +35,11 @@ class Edition {
         !start.isAfter(anchor) || DateTime.parse(doc['expires']) != start.add(interval) ||
         (doc['sources'] as Map).length != 6) throw const FormatException('Invalid chart cycle');
     final ids = {'core','NC-East','mountains','piedmont','coast','carolina','georgia','south','valley','capital'};
+    final expanded = doc['southeast'] != null;
+    if (expanded) {
+      if (doc['southeast'] != expandedTag(tag)) throw const FormatException('Mismatched release');
+      ids.addAll(southeastBounds.keys);
+    }
     RegionChart read(dynamic item) {
       final id = item['id'] as String;
       final size = item['bytes'] as int;
@@ -42,6 +49,11 @@ class Edition {
           b[0] < -90 || b[2] > -70 || b[1] < 25 || b[3] > 45 ||
           b[0]>=b[2] || b[1]>=b[3] || (id=='core' && !listEquals(b,ChartPack.bounds))) {
         throw const FormatException('Unexpected region');
+      }
+      final extra = southeastBounds[id];
+      if ((extra != null && (!listEquals(b, extra) || item['release'] != expandedTag(tag))) ||
+          (extra == null && item['release'] != null)) {
+        throw const FormatException('Pack and release do not match');
       }
       final zooms = <int>{};
       var total = 0;
@@ -55,7 +67,7 @@ class Edition {
         zooms.add(int.parse(m[1]!));
       }
       if (total!=size || zooms.length!=6) throw const FormatException('Incomplete region');
-      return RegionChart(item['name'] ?? 'Charlotte',id,tag,b,
+      return RegionChart(item['name'] ?? 'Charlotte',id,extra == null ? tag : expandedTag(tag),b,
           EastPack(Directory('${dir.path}/$id'),tiles,size,item['count'] ?? 0));
     }
     final core=read(doc['core']);
@@ -126,10 +138,15 @@ class CycleUpdates extends ChangeNotifier {
           'Current on the 56-day schedule • next ${base.endLabel}');
       return;
     }
-    // Ground-test imports belong only to the bundled edition. Never request
-    // them from the legacy publisher or carry them into a new edition.
     final managed = packs.where((p) => !p.importOnly).toList();
-    if (managed.length!=9) { report('Chart catalog unavailable • retry after restart'); return; }
+    final requiredIds = {'NC-East','mountains','piedmont','coast','carolina','georgia','south','valley','capital'};
+    final installedIds = managed.map((p) => p.id).toSet();
+    if (installedIds.length != managed.length ||
+        !(setEquals(installedIds, requiredIds) ||
+          setEquals(installedIds, {...requiredIds, ...southeastBounds.keys}))) {
+      report('Chart catalog unavailable • retry after restart');
+      return;
+    }
     busy=true;
     retry=now.add(const Duration(hours: 2));
     final client=clientFactory();
@@ -156,7 +173,7 @@ class CycleUpdates extends ChangeNotifier {
       }
       report('Checking for a verified edition…');
       Future<String> fetch(String file,int limit) async {
-        final url=Uri.https('github.com','/BilliumRidesNC/Freeairway/releases/download/$tag/$file');
+        final url=Uri.https('github.com','/BilliumRidesNC/Freeairway/releases/download/${expandedTag(tag)}/$file');
         final response=await client.send(http.Request('GET',url)).timeout(const Duration(seconds:30));
         if (response.statusCode==404) throw const HttpException('Pending');
         if (response.statusCode!=200) throw const FormatException();
@@ -171,6 +188,9 @@ class CycleUpdates extends ChangeNotifier {
       final raw=await fetch('catalog.json',8388608);
       if (sha256.convert(utf8.encode(raw)).toString()!=digest) throw const FormatException();
       final edition=Edition.parse(dir,tag,raw);
+      if (!edition.regions.map((p) => p.id).toSet().containsAll(southeastBounds.keys)) {
+        throw const FormatException('Incomplete Southeast edition');
+      }
       await dir.create(recursive:true);
       final selected=managed.where((p)=>p.store.installed || p.store.damaged).map((p)=>p.id).toSet();
       for (final p in [edition.core,...edition.regions]) {

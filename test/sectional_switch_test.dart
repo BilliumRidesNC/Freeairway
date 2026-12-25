@@ -5,7 +5,7 @@ import 'package:freeairway/services/region_chart.dart';
 void main() {
   test('basemap selection reads coverage without moving or fitting the camera', () {
     final source = File('lib/main.dart').readAsStringSync();
-    final handler = source.split('void _selectSectional() {').last
+    final handler = source.split('void _selectSectional({bool closeSheet = true}) {').last
         .split('void _showLayerSheet()').first;
     expect(source, contains('onTap: _chartPack == null ? null : _selectSectional,'));
     expect(handler, contains('camera.visibleBounds'));

@@ -18,6 +18,7 @@ class ChartManager extends StatefulWidget {
 
 class _ChartManagerState extends State<ChartManager> {
   RegionChart? active;
+  String filter = 'All';
   http.Client? client;
   int received = 0;
   bool cancelled = false;
@@ -92,6 +93,10 @@ class _ChartManagerState extends State<ChartManager> {
         Text(pack.name, style: Theme.of(context).textTheme.titleMedium),
         Text('${size(store.bytes)} • ${store.count} catalog points • ${installed ? "Offline" : store.damaged ? "Needs repair" : "Available"}',
           style: TextStyle(color: installed ? Colors.cyanAccent : Colors.white70, fontSize: 12)),
+        if (southeastBounds.containsKey(pack.id))
+          const Text('Sectional imagery only • Ground testing', style: TextStyle(color: Colors.amberAccent)),
+        if (!installed && !selected)
+          Text('Allow ${size(store.bytes * 2)} free to install', style: const TextStyle(fontSize: 12)),
         if (pack.importOnly)
           const Text('Test import only • Not included in automatic updates. '
               'Unavailable after the next chart change. Chart imagery only.',
@@ -128,6 +133,11 @@ class _ChartManagerState extends State<ChartManager> {
   @override
   Widget build(BuildContext context) {
     final total = widget.regions.where((r) => r.store.installed).fold<int>(0,(n,r) => n + r.store.bytes);
+    final visible = widget.regions.where((p) => switch (filter) {
+      'Installed' => p.store.installed || p == active,
+      'New Southeast' => southeastBounds.containsKey(p.id),
+      _ => true,
+    }).toList();
     return PopScope(canPop: active == null, child: Scaffold(
       appBar: AppBar(title: const Text('Regional charts')),
       body: SafeArea(child: ListView(padding: const EdgeInsets.all(14), children: [
@@ -154,7 +164,14 @@ class _ChartManagerState extends State<ChartManager> {
         const Card(child: ListTile(leading: Icon(Icons.lock_outline),
           title: Text('Charlotte • Triad • Raleigh'), subtitle: Text('Core • Available offline'))),
         if (widget.regions.isEmpty) const Text('Chart catalog unavailable. Bundled chart only.'),
-        for (final pack in widget.regions) card(pack),
+        Wrap(spacing: 6, children: [
+          for (final option in ['All', 'New Southeast', 'Installed'])
+            ChoiceChip(label: Text(option), selected: filter == option,
+              onSelected: busy ? null : (_) => setState(() => filter = option)),
+        ]),
+        if (widget.regions.isNotEmpty && visible.isEmpty)
+          const Text('No matching optional charts in this edition.'),
+        for (final pack in visible) card(pack),
       ])),
     ));
   }

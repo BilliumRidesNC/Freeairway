@@ -1,10 +1,21 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import '../models/chart_pack.dart';
 import 'east_pack.dart';
+
+// Constrain downloads to the reviewed windows for this client.
+const southeastBounds = <String, List<double>>{
+  'tennessee': [-85.65, 34.9, -83.4, 36.05],
+  'alabama': [-87.85, 32.06, -85.1, 35.1],
+  'gulf': [-87.85, 30.12, -84.82, 32.09],
+  'northflorida': [-84.86, 29.45, -80.72, 30.7],
+  'centralflorida': [-83.35, 28.12, -80.45, 29.6],
+  'kentucky': [-84.9, 36.025, -82.95, 38.6],
+};
 
 class RegionChart {
   final String name, id, tag;
@@ -43,10 +54,16 @@ class RegionChart {
     for (final item in doc['regions']) {
       final id = item['id'] as String;
       if (!RegExp(r'^[a-z-]+$').hasMatch(id)) throw const FormatException();
+      final bounds = (item['bounds'] as List).map((e) => (e as num).toDouble()).toList();
+      final release = item['release'] as String?;
+      final extra = southeastBounds.containsKey(id);
+      if (extra != (release != null) || (extra && (release != 'se218-20261224' || !listEquals(bounds, southeastBounds[id])))) {
+        throw const FormatException('Unexpected regional release');
+      }
       final store = EastPack(Directory('${root.path}/regional/$id'), item['tiles'], item['bytes'], item['count']);
       await store.restore();
-      result.add(RegionChart(item['name'], id, doc['tag'],
-          (item['bounds'] as List).map((e) => (e as num).toDouble()).toList(), store, importOnly: item['importOnly'] == true));
+      result.add(RegionChart(item['name'], id, release ?? doc['tag'],
+          bounds, store, importOnly: item['importOnly'] == true));
     }
     return result;
   }
