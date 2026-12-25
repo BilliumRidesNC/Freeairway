@@ -29,7 +29,8 @@ def run(*args):
 def info(path):
     return json.loads(subprocess.check_output(["gdalinfo", "-json", str(path)]))
 
-def build(root, archive=None, review_dir=None, regional=False):
+def build(root, archive=None, review_dir=None, regional=False,
+          expected_digest="73f54ad52fe7900e4e7443d1f1514e242e9fe02da1aa895a4fd93075c672b6f9"):
     root = Path(root).resolve()
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)
@@ -39,7 +40,7 @@ def build(root, archive=None, review_dir=None, regional=False):
                 "--output", zip_path, SOURCE)
         with zip_path.open("rb") as source_file:
             digest = hashlib.file_digest(source_file, "sha256").hexdigest()
-        if not archive and digest != "73f54ad52fe7900e4e7443d1f1514e242e9fe02da1aa895a4fd93075c672b6f9":
+        if not archive and digest != expected_digest:
             raise ValueError("Charlotte source changed; review before enabling")
         with zipfile.ZipFile(zip_path) as z:
             candidates = [n for n in z.namelist()
