@@ -1,3 +1,4 @@
+import 'services/region_chart.dart';
 import 'services/east_pack.dart';
 import 'widgets/chart_manager.dart';
 import 'widgets/outline_cache.dart';
@@ -460,7 +461,9 @@ class _MapScreenState extends State<MapScreen> {
   ChartPack? _chartPack;
   EastPack? _east;
   bool get _extended => _east?.installed == true;
-  List<double> get _extentBounds => _extended ? eastBounds : ChartPack.bounds;
+  List<RegionChart> _regions = const [];
+  bool _checkingCharts = true;
+  Iterable<RegionChart> get _offline => _regions.where((p) => p.store.installed);
   OutlineCache? _outlines;
   AirspacePack? _airspacePack;
   bool _showAirspace = false;
@@ -496,10 +499,27 @@ class _MapScreenState extends State<MapScreen> {
     _initApp();
   }
 
+  Future<void> _restoreCharts() async {
+    final east = await EastPack.open();
+    List<RegionChart> packs;
+    try {
+      packs = await RegionChart.load(east);
+    } catch (_) {
+      packs = const [];
+    }
+    if (!mounted) return;
+    setState(() {
+      _east = east;
+      _regions = packs;
+      _checkingCharts = false;
+      _chartExtent = 'Check chart coverage • Ground test only';
+    });
+  }
+
   Future<void> _initApp() async {
     try {
       _chartPack = await ChartPack.load();
-      _east = await EastPack.open();
+      unawaited(_restoreCharts());
       _airspacePack = await AirspacePack.load();
       if (_airspacePack != null) _outlines = OutlineCache(_airspacePack!);
       await _loadRegionManifest();
@@ -1284,8 +1304,8 @@ class _MapScreenState extends State<MapScreen> {
               },
               onPositionChanged: (pos, _) {
                 final bounds = pos.visibleBounds;
-                final extent = ChartPack.viewNotice(bounds.southWest.latitude,
-                    bounds.southWest.longitude, bounds.northEast.latitude, bounds.northEast.longitude, bounds: _extentBounds);
+                final extent = coverage(_regions, bounds.southWest.latitude,
+                    bounds.southWest.longitude, bounds.northEast.latitude, bounds.northEast.longitude);
                 final pack = _airspacePack;
                 final outside = pack != null &&
                     (!pack.covers(bounds.southWest) || !pack.covers(bounds.northEast));
@@ -1317,6 +1337,16 @@ class _MapScreenState extends State<MapScreen> {
                   urlTemplate: _tileUrl,
                   userAgentPackageName: 'com.billium.freeairway',
                 ),
+              if (_basemap == 'sectional' && _chartPack != null)
+                for (final p in _offline.where((p) => p.id != 'NC-East'))
+                  TileLayer(
+                    key: ValueKey('region-${p.id}'),
+                    tileBounds: LatLngBounds(LatLng(p.bounds[1], p.bounds[0]), LatLng(p.bounds[3], p.bounds[2])),
+                    urlTemplate: 'offline/${p.id}/{z}/{x}/{y}.png',
+                    tileProvider: ChartTileProvider(_chartPack!, folder: p.store.live.path,
+                      extra: p.store.index, overlay: true),
+                    minNativeZoom: 7, maxNativeZoom: 12,
+                  ),
               if (_showAirspace && _airspacePack != null && _zoom >= _airspaceMinZoom)
                 Builder(builder: (context) => _outlines!.layer(context, _airspaceClasses)),
               if (_route.length >= 2)
@@ -1586,7 +1616,7 @@ class _MapScreenState extends State<MapScreen> {
       if (!inWindow) _databaseStatus,
       if (_basemap == 'sectional' && chart != null) ...[
         if (chart.currency(now) != 'WITHIN PUBLISHED DATES') 'Chart: ${chart.currency(now)}',
-        _chartExtent.startsWith('Inside') ? 'FAA Charlotte • Ground test' : _chartExtent,
+        _chartExtent.startsWith('Inside') ? 'FAA excerpts • Ground test' : _chartExtent,
       ] else if (_basemap == 'sectional') 'Chart unavailable'
       else if (_basemap == 'sat') '© Esri World Imagery'
       else '© OpenStreetMap contributors',
@@ -2567,18 +2597,19 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   Future<void> _manageCharts() async {
-    final show = await Navigator.of(context).push<bool>(MaterialPageRoute(
-      builder: (_) => ChartManager(_chartPack!, _east),
+    final show = await Navigator.of(context).push<RegionChart>(MaterialPageRoute(
+      builder: (_) => ChartManager(_chartPack!, _regions),
     ));
     if (!mounted) return;
     final b = _mapCtrl.camera.visibleBounds;
     setState(() {
-      _chartExtent = ChartPack.viewNotice(b.southWest.latitude, b.southWest.longitude,
-          b.northEast.latitude, b.northEast.longitude, bounds: _extentBounds);
-      if (show == true) _basemap = 'sectional';
+      _chartExtent = coverage(_regions, b.southWest.latitude, b.southWest.longitude,
+          b.northEast.latitude, b.northEast.longitude);
+      if (show != null) _basemap = 'sectional';
     });
-    if (show == true) {
-      _mapCtrl.move(_extended ? const LatLng(35.6, -77.8) : const LatLng(35.6, -79.875), 9.0);
+    if (show != null) {
+      final box = show.bounds;
+      _mapCtrl.move(LatLng((box[1]+box[3])/2, (box[0]+box[2])/2), 9.0);
     }
   }
 
@@ -2614,7 +2645,7 @@ class _MapScreenState extends State<MapScreen> {
                     },
                   ),
                 ListTile(
-                  title: const Text('FAA Charlotte sectional (preview)'),
+                  title: const Text('FAA sectionals (preview)'),
                   subtitle: Text(_chartPack?.notice(DateTime.now().toUtc()) ??
                       'Chart pack not included in this build'),
                   enabled: _chartPack != null,
@@ -2629,9 +2660,9 @@ class _MapScreenState extends State<MapScreen> {
                 ListTile(
                   leading: const Icon(Icons.offline_pin_outlined),
                   title: const Text('Regional charts'),
-                  subtitle: Text(_extended ? 'NC East installed' : 'Manage offline sectional packs'),
+                  subtitle: Text(_checkingCharts ? 'Checking offline packs…' : '${_offline.length} installed • Manage downloads'),
                   trailing: const Icon(Icons.chevron_right),
-                  onTap: _chartPack == null ? null : () {
+                  onTap: _checkingCharts || _chartPack == null ? null : () {
                     Navigator.pop(context);
                     _manageCharts();
                   },

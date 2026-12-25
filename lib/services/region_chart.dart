@@ -1,0 +1,61 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
+import '../models/chart_pack.dart';
+import 'east_pack.dart';
+
+class RegionChart {
+  final String name, id, tag;
+  final List<double> bounds;
+  final EastPack store;
+  RegionChart(this.name, this.id, this.tag, this.bounds, this.store);
+
+  Uri get url => Uri.https('github.com', '/BilliumRidesNC/Freeairway/releases/download/$tag/$id.fapack');
+
+  Future<void> download(http.Client client, void Function(int) progress) async {
+    final response = await client.send(http.Request('GET', url)).timeout(const Duration(seconds: 45));
+    if (response.statusCode != 200 || (response.contentLength != null && response.contentLength != store.bytes)) {
+      throw const HttpException('Pack unavailable');
+    }
+    var total = 0;
+    await store.install(response.stream.timeout(const Duration(seconds: 45)).map((data) {
+      total += data.length;
+      progress(total);
+      return data;
+    }));
+  }
+
+  static Future<List<RegionChart>> load(EastPack? east) async {
+    final raw = await rootBundle.loadString('assets/charts/regions.json');
+    final doc = jsonDecode(raw);
+    if (doc['effective'] != ChartPack.effectiveStamp || doc['expires'] != ChartPack.expiresStamp ||
+        !RegExp(r'^charts-[0-9a-f]{40}$').hasMatch(doc['tag'])) throw const FormatException();
+    final root = await getApplicationSupportDirectory();
+    final result = <RegionChart>[];
+    if (east != null) {
+      result.add(RegionChart('NC East', 'NC-East', doc['tag'], [-78.55,35,-76.55,36.2], east));
+    }
+    for (final item in doc['regions']) {
+      final id = item['id'] as String;
+      if (!RegExp(r'^[a-z-]+$').hasMatch(id)) throw const FormatException();
+      final store = EastPack(Directory('${root.path}/regional/$id'), item['tiles'], item['bytes'], item['count']);
+      await store.restore();
+      result.add(RegionChart(item['name'], id, doc['tag'],
+          (item['bounds'] as List).map((e) => (e as num).toDouble()).toList(), store));
+    }
+    return result;
+  }
+}
+
+// A viewport spanning two packs is conservatively labeled partial.
+String coverage(List<RegionChart> packs, double s, double w, double n, double e) {
+  var partial = false;
+  for (final b in [ChartPack.bounds, for (final p in packs) if (p.store.installed) p.bounds]) {
+    final label = ChartPack.viewNotice(s,w,n,e,bounds: b);
+    if (label.startsWith('Inside')) return label;
+    if (label.startsWith('PARTIAL')) partial = true;
+  }
+  return partial ? 'PARTIAL CHART • Check pack edges' : 'OUTSIDE CHART • No sectional coverage';
+}
