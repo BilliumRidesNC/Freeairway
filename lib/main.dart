@@ -19,6 +19,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'models/database_currency.dart';
 import 'models/region_selection.dart';
+import 'widgets/region_controls.dart';
 import 'models/airport_visibility.dart';
 import 'widgets/airport_visibility_controls.dart';
 import 'models/chart_pack.dart';
@@ -449,7 +450,8 @@ class _MapScreenState extends State<MapScreen> {
   Map<String, String> _stateById = const {};
   int _searchGeneration = 0;
   List<RegionPack> _availablePacks = [];
-  Set<String> _enabledStates = {'NC'};
+  RegionSelection _selection = RegionSelection.restore(const [], const []);
+  Future<void> _regionWrites = Future.value();
   List<Waypoint> _activeWaypoints = List<Waypoint>.from(kWaypoints);
 
   Map<String, StationWeather> _liveWx = {};
@@ -458,6 +460,10 @@ class _MapScreenState extends State<MapScreen> {
   bool _routeOnly = false;
   String? _lastWxError;
 
+  // Reuse the filtered list and label layout across weather and UI updates.
+  Object? _markerKey;
+  late List<Waypoint> _orderedWaypoints;
+  late Set<String> _labelIds;
   double _zoom = 7.4;
   bool _showWarning = true;
   bool _tapToAdd = false;
@@ -677,13 +683,7 @@ class _MapScreenState extends State<MapScreen> {
         _nasrCycle = decoded['cycle'] as String?;
         _availablePacks = packs;
         _stateById = Map<String, String>.from(decoded['stateById'] as Map? ?? const {});
-        if (savedStates != null && savedStates.isNotEmpty) {
-          _enabledStates = savedStates.map((s) => s.toUpperCase()).toSet();
-        } else if (packs.any((p) => p.state == 'NC')) {
-          _enabledStates = {'NC'};
-        } else if (packs.isNotEmpty) {
-          _enabledStates = {packs.first.state};
-        }
+        _selection = RegionSelection.restore(packs.map((p) => p.state), savedStates ?? const []);
       });
       await _reloadActivePacks();
     } catch (_) {
@@ -718,12 +718,13 @@ class _MapScreenState extends State<MapScreen> {
   Future<void> _reloadActivePacks({bool refreshWx = false}) async {
     if (!mounted) return;
     final generation = ++_packLoadGeneration;
-    final enabled = effectiveRegionStates(_enabledStates, _availablePacks.map((p) => p.state));
+    final enabled = _selection.enabled;
     setState(() => _databaseLoading = true);
     final loaded = <Waypoint>[];
     final loadedIds = <String>{};
     final failures = enabled.difference(_availablePacks.map((p) => p.state).toSet());
     for (final pack in _availablePacks) {
+      if (!mounted || generation != _packLoadGeneration) return;
       if (!enabled.contains(pack.state)) continue;
       try {
         final items = await _readRegionPack(pack);
@@ -754,17 +755,20 @@ class _MapScreenState extends State<MapScreen> {
     }
   }
 
-  Future<void> _toggleStatePack(String stateCode, bool enabled) async {
-    if (regionIsRequired(stateCode, _enabledStates, _availablePacks.map((p) => p.state))) return;
-    setState(() {
-      if (enabled) {
-        _enabledStates.add(stateCode);
-      } else if (_enabledStates.length > 1) {
-        _enabledStates.remove(stateCode);
+  void _applyRegions(RegionSelection next) {
+    if (listEquals(next.saved, _selection.saved)) return;
+    _selection = next;
+    _regionWrites = _regionWrites.then((_) async {
+      try {
+        await _prefs.setStringList(_kEnabledStatesKey, next.saved);
+      } catch (_) {
+        if (mounted && identical(_selection, next)) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('Region changes apply for this session only. Could not save settings.')));
+        }
       }
     });
-    await _prefs.setStringList(_kEnabledStatesKey, _enabledStates.toList());
-    await _reloadActivePacks(refreshWx: true);
+    unawaited(_reloadActivePacks(refreshWx: true));
   }
 
   /// The enabled region filter is for discovery, not route restoration.
@@ -1095,7 +1099,20 @@ class _MapScreenState extends State<MapScreen> {
       final id = w.weatherId.toUpperCase();
       if (icaoPattern.hasMatch(id)) orderedIds.add(id);
     }
-    for (final w in _activeWaypoints.where((w) => !w.isVor)) {
+    // Keep bulk weather bounded even with the entire country enabled.
+    // Route and selected stations above never count against the local allowance.
+    final localLimit = orderedIds.length + 300;
+    final nearby = _activeWaypoints.where((w) => !w.isVor && icaoPattern.hasMatch(w.weatherId.toUpperCase()));
+    Iterable<Waypoint> stations = nearby;
+    final limitWeather = _selection.enabled.length > 5;
+    if (limitWeather) {
+      final center = _mapReady ? _mapCtrl.camera.center : const LatLng(35.65, -79.4);
+      final ranked = nearby.map((w) => (distNm(center, w.pos), w)).toList()
+        ..sort((a, b) => a.$1.compareTo(b.$1));
+      stations = ranked.map((entry) => entry.$2);
+    }
+    for (final w in stations) {
+      if (limitWeather && orderedIds.length >= localLimit) break;
       final id = w.weatherId.toUpperCase();
       if (icaoPattern.hasMatch(id)) orderedIds.add(id);
     }
@@ -1417,18 +1434,25 @@ class _MapScreenState extends State<MapScreen> {
       for (final w in _route) w.id: w,
       if (_selected != null) _selected!.id: _selected!,
     };
-    final orderedWaypoints = [
-      for (final w in _activeWaypoints)
-        if (!protectedWaypoints.containsKey(w.id) &&
-            _airportVisibility.shows(type: w.airportType, isVor: w.isVor,
-              protected: false, routeOnly: _routeOnly)) w,
-      ...protectedWaypoints.values,
-    ];
-    final labelIds = visibleLabelIds(
-      orderedWaypoints.map((w) => LabelCandidate(w.id, w.pos.latitude, w.pos.longitude,
-        protected: protectedWaypoints.containsKey(w.id),
-        priority: w.isVor ? 1 : w.airportType == AirportType.publicPaved ? 2 : 0)),
-      zoom: _zoom, smart: _airportVisibility.smartLabels);
+    final markerKey = (_activeWaypoints, _airportVisibility, _routeOnly, _zoom,
+        _selected, _route.map((w) => w.id).join(','));
+    if (_markerKey != markerKey) {
+      _markerKey = markerKey;
+      _orderedWaypoints = [
+        for (final w in _activeWaypoints)
+          if (!protectedWaypoints.containsKey(w.id) &&
+              _airportVisibility.shows(type: w.airportType, isVor: w.isVor,
+                protected: false, routeOnly: _routeOnly)) w,
+        ...protectedWaypoints.values,
+      ];
+      _labelIds = visibleLabelIds(
+        _orderedWaypoints.map((w) => LabelCandidate(w.id, w.pos.latitude, w.pos.longitude,
+          protected: protectedWaypoints.containsKey(w.id),
+          priority: w.isVor ? 1 : w.airportType == AirportType.publicPaved ? 2 : 0)),
+        zoom: _zoom, smart: _airportVisibility.smartLabels);
+    }
+    final orderedWaypoints = _orderedWaypoints;
+    final labelIds = _labelIds;
 
     return Scaffold(
       body: Stack(
@@ -2802,28 +2826,28 @@ class _MapScreenState extends State<MapScreen> {
     if (closeSheet) Navigator.pop(context);
   }
 
-  void _showLayerSheet() {
-    showModalBottomSheet(
+  void _showLayerSheet() async {
+    RegionSelection? draft;
+    await showModalBottomSheet<void>(
       context: context,
       backgroundColor: const Color(0xFF101820),
-      builder: (_) => SafeArea(
-        child: SingleChildScrollView(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Expanded(child: Text('BASEMAP', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white54))),
-                    IconButton(
-                      tooltip: 'Close layers',
-                      icon: const Icon(Icons.close),
-                      onPressed: () => Navigator.pop(context),
-                    ),
-                  ],
-                ),
+      isScrollControlled: true,
+      builder: (sheetContext) => SafeArea(
+        child: FractionallySizedBox(
+          heightFactor: .80,
+          child: Column(children: [
+            Padding(
+              padding: const EdgeInsets.only(left: 16, right: 8),
+              child: Row(children: [
+                const Expanded(child: Text('Layers', style: TextStyle(fontWeight: FontWeight.bold))),
+                TextButton(onPressed: () => Navigator.pop(sheetContext), child: const Text('Done')),
+              ]),
+            ),
+            const Divider(height: 1),
+            Expanded(child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Text('BASEMAP', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white54)),
                 for (final entry in [('street', 'Street (OpenStreetMap)'), ('sat', 'Satellite (Esri)')])
                   ListTile(
                     title: Text(entry.$2),
@@ -2904,26 +2928,23 @@ class _MapScreenState extends State<MapScreen> {
                   ),
                   const SizedBox(height: 4),
                   if (_stateById.isNotEmpty)
-                    const Text('50 states + DC • Search by exact airport or VOR ID nationwide. Enable states for map markers, name search and local weather. Charts and airspace remain regional.',
+                    const Text('50 states + DC • Search by exact airport or VOR ID nationwide. Enable states for markers and name search. With 6+ regions, weather refresh prioritizes the route and up to 300 stations near map center. Charts and airspace remain regional.',
                       style: TextStyle(fontSize: 12, color: Colors.white70)),
-                  for (final pack in _availablePacks)
-                    SwitchListTile(
-                      dense: true,
-                      title: Text('${pack.state == "DC" ? "DC / Washington" : pack.state} (${pack.count} waypoints)'),
-                      subtitle: Text('${pack.airports} airports • ${pack.navaids} VORs • ${pack.sizeKb} KB'
-                        '${regionIsRequired(pack.state, _enabledStates, _availablePacks.map((p) => p.state)) ? " • Included with VA" : ""}'),
-                      value: effectiveRegionStates(_enabledStates, _availablePacks.map((p) => p.state)).contains(pack.state),
-                      onChanged: regionIsRequired(pack.state, _enabledStates, _availablePacks.map((p) => p.state)) ? null : (v) {
-                        _toggleStatePack(pack.state, v);
-                        Navigator.pop(context);
-                      },
-                    ),
+                  RegionControls(
+                    initial: draft ?? _selection,
+                    descriptions: {
+                      for (final pack in _availablePacks)
+                        pack.state: '${pack.airports} airports • ${pack.navaids} VORs • ${pack.sizeKb} KB',
+                    },
+                    onChanged: (next) => draft = next,
+                  ),
                 ],
-              ],
-            ),
-          ),
+              ]),
+            )),
+          ]),
         ),
       ),
     );
+    if (mounted && draft != null) _applyRegions(draft!);
   }
 }
