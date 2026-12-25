@@ -8,11 +8,14 @@ permissions:
 jobs:
   inspect:
     runs-on: ubuntu-latest
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - run: |
           sudo apt-get update -qq
           sudo apt-get install -y gdal-bin python3-gdal
+      - name: Check four chart archives
+        run: |
           mkdir review
           cd scripts
           /usr/bin/python3 - <<'PY'
@@ -21,11 +24,20 @@ jobs:
           for name,box in [('Atlanta',[-88.5,31.9,-84.8,36.25]), ('Jacksonville',[-85,27.8,-80,30.9]), ('Cincinnati',[-86.5,36,-83,39.5]), ('New_Orleans',[-88.5,29.9,-84.7,32.2])]:
               with tempfile.TemporaryDirectory() as tmp:
                   root=Path(tmp)
-                  r.face(name,r.CUTS[name],root)
-                  r.run('gdalwarp','-q','-t_srs','EPSG:4326','-te',*box,'-ts',900,1000,'-r','bilinear',root/'rgb.vrt',root/'preview.tif')
+                  import hashlib, zipfile, shutil
+                  archive=root/'src.zip'
+                  r.run('curl','-fsSL','--retry',2,'--max-time',90,'-o',archive,r.SOURCE.replace('Charlotte',name))
+                  assert hashlib.sha256(archive.read_bytes()).hexdigest()==r.HASHES[name]
+                  with zipfile.ZipFile(archive) as z:
+                      tif, = [n for n in z.namelist() if n.lower().endswith('.tif')]
+                      with z.open(tif) as inp, (root/'source.tif').open('wb') as out:
+                          shutil.copyfileobj(inp,out)
+                  r.run('gdal_translate','-q','-expand','rgb','-of','VRT',root/'source.tif',root/'rgb.vrt')
+                  r.run('gdalwarp','-q','-t_srs','EPSG:4326','-te',*box,'-ts',900,1000,'-r','near',root/'rgb.vrt',root/'preview.tif')
                   r.run('gdal_translate','-q','-of','JPEG',root/'preview.tif','../review/'+name+'.jpg')
           PY
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: Southeast-review
           path: review/
