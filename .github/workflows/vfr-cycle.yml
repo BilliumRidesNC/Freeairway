@@ -1,0 +1,48 @@
+name: VFR sectional cycle
+on:
+  schedule:
+    - cron: '17 3,9,15,21 * * *'
+  workflow_dispatch:
+  push:
+    branches: ['phase2/chart-cycles']
+    paths: ['scripts/build_cycle.py', '.github/workflows/vfr-cycle.yml']
+concurrency: vfr-cycle
+permissions:
+  contents: write
+jobs:
+  edition:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Determine effective cycle
+        id: cycle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(python3 scripts/build_cycle.py tag)
+          echo "CHART_TAG=$tag" >> "$GITHUB_ENV"
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            if [[ "$tag" == vfr-20261224 ]]; then exit 0; fi
+            if [[ "$(gh release view "$tag" --json isDraft --jq .isDraft || true)" == false ]]; then exit 0; fi
+          fi
+          echo "build=yes" >> "$GITHUB_OUTPUT"
+      - name: Rebuild and check all ten chart files
+        if: steps.cycle.outputs.build == 'yes'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gdal-bin python3-gdal
+          /usr/bin/python3 scripts/build_cycle.py build
+      - name: Activate verified edition from main only
+        if: steps.cycle.outputs.build == 'yes' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view "$CHART_TAG" >/dev/null 2>&1; then
+            gh release create "$CHART_TAG" --target "$GITHUB_SHA" --draft --prerelease --title "Ground-test charts $CHART_TAG" --notes "Partial FAA VFR sectional excerpts. Ground testing only. Source https://www.faa.gov/air_traffic/flight_info/aeronav/digital_products/vfr/"
+          fi
+          test "$(gh release view "$CHART_TAG" --json isDraft --jq .isDraft)" = true
+          gh release upload "$CHART_TAG" --clobber *.fapack catalog.json catalog.sha256
+          gh release edit "$CHART_TAG" --draft=false
