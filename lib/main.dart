@@ -534,7 +534,15 @@ class _MapScreenState extends State<MapScreen> {
   EastPack? _east;
   bool get _extended => _east?.installed == true;
   List<RegionChart> _regions = const [];
-  bool _checkingCharts = true;
+  final _verifying = ValueNotifier<bool>(true);
+  bool get _checkingCharts => _verifying.value;
+
+  void _refreshExtent() {
+    if (!_mapReady) return;
+    final b = _mapCtrl.camera.visibleBounds;
+    _chartExtent = coverage(_regions, b.southWest.latitude, b.southWest.longitude,
+        b.northEast.latitude, b.northEast.longitude);
+  }
   Iterable<RegionChart> get _offline => _regions.where((p) => p.store.installed);
   OutlineCache? _outlines;
   AirspacePack? _airspacePack;
@@ -580,6 +588,7 @@ class _MapScreenState extends State<MapScreen> {
       _chartPack = edition.chart;
       _regions = edition.regions;
       _east = _regions.firstWhere((p) => p.id == 'NC-East').store;
+      _refreshExtent();
     });
   }
 
@@ -598,7 +607,7 @@ class _MapScreenState extends State<MapScreen> {
     if (!mounted) return;
     if (_updates.current != null) {
       _cycleChanged();
-      setState(() => _checkingCharts = false);
+      setState(() { _verifying.value = false; });
       _checkCycle();
       return;
     }
@@ -613,8 +622,8 @@ class _MapScreenState extends State<MapScreen> {
     setState(() {
       _east = east;
       _regions = packs;
-      _checkingCharts = false;
-      _chartExtent = 'Check chart coverage • Ground test only';
+      _refreshExtent();
+      _verifying.value = false;
     });
     _checkCycle();
   }
@@ -644,6 +653,7 @@ class _MapScreenState extends State<MapScreen> {
   void dispose() {
     _networkWatch?.cancel();
     _errorReset?.cancel();
+    _verifying.dispose();
     _updates.removeListener(_cycleChanged);
     _statusTimer?.cancel();
     _reviewTimer?.cancel();
@@ -1403,9 +1413,11 @@ class _MapScreenState extends State<MapScreen> {
           FlutterMap(
             mapController: _mapCtrl,
             options: MapOptions(
+              backgroundColor: _basemap == 'sectional'
+                  ? const Color(0xFF27333C) : const Color(0xFFE0E0E0),
               initialCenter: const LatLng(35.65, -79.4),
               initialZoom: 7.4,
-              onMapReady: () { if (mounted) setState(() => _mapReady = true); },
+              onMapReady: () { if (mounted) setState(() { _mapReady = true; _refreshExtent(); }); },
               onTap: (_, point) {
                 if (_showAirspace && !_tapToAdd && _zoom >= _airspaceMinZoom) {
                   _showAirspaceDetails(point);
@@ -1729,6 +1741,7 @@ class _MapScreenState extends State<MapScreen> {
       if (!inWindow) _databaseStatus,
       if (_basemap == 'sectional' && chart != null) ...[
         if (chart.currency(now) != 'WITHIN PUBLISHED DATES') 'Chart: ${chart.currency(now)}',
+        _checkingCharts ? 'Verifying offline charts… • Ground test' :
         _chartExtent.startsWith('Inside') ? 'FAA excerpts • Ground test' : _chartExtent,
       ] else if (_basemap == 'sectional') 'Chart unavailable'
       else if (_basemap == 'sat') '© Esri World Imagery'
@@ -1742,6 +1755,9 @@ class _MapScreenState extends State<MapScreen> {
     ].join('\n');
     return MapInfoPanel(
       summary: summary,
+      verifying: _checkingCharts && _basemap == 'sectional' && chart != null,
+      onCharts: _basemap == 'sectional' && !_checkingCharts && chart != null &&
+          !_chartExtent.startsWith('Inside') ? _manageCharts : null,
       details: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.end,
@@ -1749,7 +1765,7 @@ class _MapScreenState extends State<MapScreen> {
           Text('$_databaseStatus${_nasrCycle == null ? '' : ' • $_nasrCycle'}',
             style: TextStyle(fontSize: 10, color: inWindow ? Colors.white70 : Colors.amberAccent)),
           Text(_basemap == 'sectional' && _chartPack != null
-              ? _chartPack!.notice(now, extent: _chartExtent)
+              ? _chartPack!.notice(now, extent: _checkingCharts ? 'Verifying offline charts…' : _chartExtent)
               : _basemap == 'sat' ? '© Esri World Imagery' : '© OpenStreetMap contributors',
             style: TextStyle(fontSize: 9.5, color: _basemap == 'sectional' ? Colors.amberAccent : Colors.white70)),
           if (_showAirspace && _airspacePack == null)
@@ -2710,10 +2726,12 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   Future<void> _manageCharts() async {
+    final view = _mapCtrl.camera.visibleBounds;
     final show = await Navigator.of(context).push<RegionChart>(MaterialPageRoute(
       builder: (_) => ListenableBuilder(
         listenable: _updates,
-        builder: (_, child) => ChartManager(_chartPack!, _regions, _updates, _demoMode),
+        builder: (_, child) => ChartManager(_chartPack!, _regions, _updates, _demoMode,
+          view: view),
       ),
     ));
     if (!mounted) return;
@@ -2730,21 +2748,19 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   Widget _chartPrompt() {
-    final sectional = _basemap == 'sectional';
-    if (_promptHidden || _checkingCharts || _chartPack == null ||
-        (sectional ? _chartExtent.startsWith('Inside') : !(_offlineNetwork || _tileFailure))) {
+    if (_basemap == 'sectional' || _promptHidden || _checkingCharts || _chartPack == null ||
+        !(_offlineNetwork || _tileFailure)) {
       return const SizedBox.shrink();
     }
     if (!_mapReady) return const SizedBox.shrink();
     final point = _mapCtrl.camera.center;
     final here = _packHere(point);
     final local = _containsPoint(ChartPack.bounds, point) || here?.store.installed == true;
-    final offer = !sectional && local;
+    final offer = local;
     final reason = _offlineNetwork ? 'Offline' : 'Tile errors';
-    final gap = !local && here != null ? 'Available: ${here.name}' :
-        local ? 'Check chart edges' : 'No local chart here';
+    final gap = here != null ? 'Available: ${here.name}' : 'No local chart here';
     return ChartPrompt(
-      message: offer ? '$reason • Chart stored here' : sectional ? gap : '$reason • $gap',
+      message: offer ? '$reason • Chart stored here' : '$reason • $gap',
       label: offer ? 'Use sectional' : 'Charts',
       onAction: offer ? () => _selectSectional(closeSheet: false) : _manageCharts,
       onClose: () => setState(() => _promptHidden = true),
@@ -2803,15 +2819,20 @@ class _MapScreenState extends State<MapScreen> {
                       ? const Icon(Icons.check, color: Color(0xFF00E5FF)) : null,
                   onTap: _chartPack == null ? null : _selectSectional,
                 ),
-                ListTile(
-                  leading: const Icon(Icons.offline_pin_outlined),
-                  title: const Text('Regional charts'),
-                  subtitle: Text(_checkingCharts ? 'Checking offline packs…' : '${_offline.length} installed • Manage downloads'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: _checkingCharts || _chartPack == null ? null : () {
-                    Navigator.pop(context);
-                    _manageCharts();
-                  },
+                ValueListenableBuilder<bool>(
+                  valueListenable: _verifying,
+                  builder: (_, checking, child) => ListTile(
+                    leading: checking
+                        ? const SizedBox.square(dimension: 22, child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.offline_pin_outlined),
+                    title: const Text('Regional charts'),
+                    subtitle: Text(checking ? 'Verifying offline charts…' : '${_offline.length} installed • Manage downloads'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: checking || _chartPack == null ? null : () {
+                      Navigator.pop(context);
+                      _manageCharts();
+                    },
+                  ),
                 ),
                 const Divider(),
                 AirspaceLayerControls(

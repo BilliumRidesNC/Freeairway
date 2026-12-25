@@ -1,7 +1,7 @@
-name: Phase 2.18 Southeast validation APK
+name: Phase 2.19 chart continuity validation APK
 on:
   push:
-    branches: ['phase2/218-southeast']
+    branches: ['phase2/219-chart-continuity']
   workflow_dispatch:
 permissions:
   contents: read
@@ -64,6 +64,7 @@ jobs:
       - name: Initialize Android project
         run: |
           flutter create . --org com.billium
+          grep -q availableBytes android/app/src/main/kotlin/com/billium/freeairway/MainActivity.kt
           flutter pub get
       - name: Restore existing debug signing key
         env:
@@ -95,11 +96,11 @@ jobs:
                   assert hashlib.sha256(payload).hexdigest() == meta['sha256'], name
           print('All regional assets and nine registry shards verified inside APK')
           PY
-      - run: cp build/app/outputs/flutter-apk/app-debug.apk FreeAirway-218.apk
+      - run: cp build/app/outputs/flutter-apk/app-debug.apk FreeAirway-219.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: FreeAirway-Phase218-Southeast-APK
-          path: FreeAirway-218.apk
+          name: FreeAirway-Phase219-Continuity-APK
+          path: FreeAirway-219.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
