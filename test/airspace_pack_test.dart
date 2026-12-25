@@ -29,8 +29,8 @@ void main() {
   test('generated FAA pack decodes and matches audited counts and control points', () {
     final raw = utf8.decode(gzip.decode(generated.readAsBytesSync()));
     final pack = AirspacePack.parse(raw);
-    final expanded = pack.bounds[0] == -86.0;
-    final counts = expanded ? {'B': 65, 'C': 60, 'D': 93} : {'B': 20, 'C': 29, 'D': 30};
+    final expanded = pack.bounds[0] == -87.25;
+    final counts = expanded ? {'B': 65, 'C': 80, 'D': 106} : {'B': 20, 'C': 29, 'D': 30};
     expect(pack.features.length, counts.values.reduce((a,b) => a+b));
     for (final entry in counts.entries) {
       expect(pack.features.where((f) => f.airspaceClass == entry.key).length, entry.value);
@@ -40,7 +40,10 @@ void main() {
     expect(pack.at(const LatLng(36.1337, -80.2220), {'D'}), isNotEmpty);
     expect(pack.at(const LatLng(35.3878, -80.7091), {'B','D'}).map((f) => f.airspaceClass).toSet(), {'B','D'});
     if (expanded) {
-      expect(pack.bounds, [-86.0, 30.0, -74.0, 40.0]);
+      expect(pack.bounds, [-87.25, 30.0, -74.0, 40.0]);
+      expect(pack.at(const LatLng(36.1245, -86.6782), {'C'}).where((f) => f.name.contains('NASHVILLE')), isNotEmpty);
+      expect(pack.at(const LatLng(33.5629, -86.7535), {'C'}).where((f) => f.name.contains('BIRMINGHAM')), isNotEmpty);
+      expect(pack.covers(const LatLng(36, -87.26)), isFalse);
       final required = {
         'KIAD': ('DC', 'B'), 'KDCA': ('DC', 'B'), 'KATL': ('GA', 'B'),
         'KRIC': ('VA', 'C'), 'KROA': ('VA', 'C'), 'KCHO': ('VA', 'D'),

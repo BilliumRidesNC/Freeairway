@@ -19,6 +19,8 @@ void main() {
   final manifest = <String, dynamic>{
     'available': true,
     'source': ChartPack.source,
+    'sourceSha256': ChartPack.digest,
+    'bounds': ChartPack.bounds,
     'effective': ChartPack.effectiveStamp,
     'expires': ChartPack.expiresStamp,
     'tiles': tiles,
@@ -32,6 +34,18 @@ void main() {
     expect(pack.notice(DateTime.now()), contains('Ground test only'));
     expect(pack.containsTile(7, 1, 2), isTrue);
     expect(pack.containsTile(7, 2, 2), isFalse);
+  });
+  test('viewport distinguishes the Triad, edge and Atlanta', () {
+    expect(ChartPack.viewNotice(35.19, -81, 36.16, -78.70), startsWith('Inside'));
+    expect(ChartPack.viewNotice(36, -80, 37, -79), startsWith('PARTIAL'));
+    expect(ChartPack.viewNotice(33, -85, 34, -84), startsWith('OUTSIDE'));
+    for (final invalid in [
+      {...manifest, 'sourceSha256': 'bad'},
+      {...manifest, 'bounds': [-81.1, 35.1, -78.8, 36.0]},
+      {...manifest, 'tiles': [...tiles, tiles.first]},
+    ]) {
+      expect(ChartPack.fromJson(invalid, tiles.toSet()), isNull);
+    }
   });
   test('absent, incomplete or unexpected chart packs are unavailable', () {
     expect(ChartPack.fromJson({'available': false}, {}), isNull);
