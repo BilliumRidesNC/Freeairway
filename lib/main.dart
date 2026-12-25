@@ -1,3 +1,5 @@
+import 'package:connectivity_plus/connectivity_plus.dart';
+import 'widgets/chart_prompt.dart';
 import 'services/cycle_updates.dart';
 import 'services/region_chart.dart';
 import 'services/east_pack.dart';
@@ -461,6 +463,73 @@ class _MapScreenState extends State<MapScreen> {
   _SheetTab _activeTab = _SheetTab.route;
   String _basemap = 'street'; // street, sat, sectional
   final _updates = CycleUpdates();
+  StreamSubscription<List<ConnectivityResult>>? _networkWatch;
+  bool _offlineNetwork = false, _tileFailure = false, _promptHidden = false;
+  bool _mapReady = false;
+  String? _centerPack;
+
+  RegionChart? _packHere(LatLng point) {
+    RegionChart? available;
+    for (final p in _regions) {
+      if (!_containsPoint(p.bounds, point)) continue;
+      if (p.store.installed) return p;
+      available ??= p;
+    }
+    return available;
+  }
+
+  bool _containsPoint(List<double> b, LatLng point) =>
+      point.longitude >= b[0] && point.longitude <= b[2] &&
+      point.latitude >= b[1] && point.latitude <= b[3];
+  int _layerGeneration = 0;
+  Timer? _errorReset;
+  int _tileErrors = 0;
+
+  void _networkChanged(List<ConnectivityResult> values) {
+    final down = values.contains(ConnectivityResult.none);
+    if (!mounted || down == _offlineNetwork) return;
+    setState(() {
+      _offlineNetwork = down;
+      _resetPrompt();
+    });
+  }
+
+  Future<void> _watchMapNetwork() async {
+    try {
+      final network = Connectivity();
+      _networkWatch = network.onConnectivityChanged.listen(_networkChanged,
+          onError: (Object _) {});
+      _networkChanged(await network.checkConnectivity());
+    } catch (_) {
+      // Tile failures can still offer charts if platform status is unavailable.
+    }
+  }
+
+  void _resetPrompt() {
+    _tileFailure = _promptHidden = false;
+    _tileErrors = 0;
+    _errorReset?.cancel();
+    _layerGeneration++;
+  }
+
+  void _tileFailed(int generation) {
+    if (!mounted || generation != _layerGeneration || _basemap == 'sectional' ||
+        _tileFailure || _promptHidden || _offlineNetwork) return;
+    if (++_tileErrors == 1) {
+      _errorReset = Timer(const Duration(seconds: 6), () => _tileErrors = 0);
+    }
+    if (_tileErrors != 2) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && generation == _layerGeneration) {
+        setState(() => _tileFailure = true);
+        _errorReset?.cancel();
+        _errorReset = Timer(const Duration(seconds: 15), () {
+          if (mounted) setState(() { _tileFailure = false; _tileErrors = 0; });
+        });
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
   ChartPack? _chartPack;
   EastPack? _east;
   bool get _extended => _east?.installed == true;
@@ -496,6 +565,7 @@ class _MapScreenState extends State<MapScreen> {
   void initState() {
     super.initState();
     _updates.addListener(_cycleChanged);
+    unawaited(_watchMapNetwork());
     _statusTimer = Timer.periodic(const Duration(minutes: 1), (_) {
       _checkCycle();
       if (mounted) setState(() {});
@@ -572,6 +642,8 @@ class _MapScreenState extends State<MapScreen> {
 
   @override
   void dispose() {
+    _networkWatch?.cancel();
+    _errorReset?.cancel();
     _updates.removeListener(_cycleChanged);
     _statusTimer?.cancel();
     _reviewTimer?.cancel();
@@ -1294,6 +1366,7 @@ class _MapScreenState extends State<MapScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final generation = _layerGeneration;
     _refreshRouteAirspace();
     double totalNm = 0;
     for (int i = 0; i < _route.length - 1; i++) {
@@ -1332,6 +1405,7 @@ class _MapScreenState extends State<MapScreen> {
             options: MapOptions(
               initialCenter: const LatLng(35.65, -79.4),
               initialZoom: 7.4,
+              onMapReady: () { if (mounted) setState(() => _mapReady = true); },
               onTap: (_, point) {
                 if (_showAirspace && !_tapToAdd && _zoom >= _airspaceMinZoom) {
                   _showAirspaceDetails(point);
@@ -1339,15 +1413,19 @@ class _MapScreenState extends State<MapScreen> {
               },
               onPositionChanged: (pos, _) {
                 final bounds = pos.visibleBounds;
+                final promptActive = _offlineNetwork || _tileFailure || _basemap == 'sectional';
+                final centerPack = !promptActive ? null : _containsPoint(ChartPack.bounds, pos.center)
+                    ? 'core' : _packHere(pos.center)?.id;
                 final extent = coverage(_regions, bounds.southWest.latitude,
                     bounds.southWest.longitude, bounds.northEast.latitude, bounds.northEast.longitude);
                 final pack = _airspacePack;
                 final outside = pack != null &&
                     (!pack.covers(bounds.southWest) || !pack.covers(bounds.northEast));
                 if (mounted && ((pos.zoom - _zoom).abs() >= 0.25 ||
-                    extent != _chartExtent || outside != _airspaceViewportOutside ||
+                    centerPack != _centerPack || extent != _chartExtent || outside != _airspaceViewportOutside ||
                     (pos.zoom >= _airspaceMinZoom) != (_zoom >= _airspaceMinZoom))) {
                   setState(() {
+                    _centerPack = centerPack;
                     _zoom = pos.zoom;
                     _chartExtent = extent;
                     _airspaceViewportOutside = outside;
@@ -1370,6 +1448,7 @@ class _MapScreenState extends State<MapScreen> {
                 TileLayer(
                   key: ValueKey(_basemap),
                   urlTemplate: _tileUrl,
+                  errorTileCallback: (_, __, ___) => _tileFailed(generation),
                   userAgentPackageName: 'com.billium.freeairway',
                 ),
               if (_basemap == 'sectional' && _chartPack != null)
@@ -1592,6 +1671,7 @@ class _MapScreenState extends State<MapScreen> {
               crossAxisAlignment: CrossAxisAlignment.end,
               mainAxisSize: MainAxisSize.min,
               children: [
+                _chartPrompt(),
                 _mapNotices(),
                 if (_visibilitySaveFailed)
                   TextButton(onPressed: () => _setAirportVisibility(_airportVisibility),
@@ -2641,7 +2721,7 @@ class _MapScreenState extends State<MapScreen> {
     setState(() {
       _chartExtent = coverage(_regions, b.southWest.latitude, b.southWest.longitude,
           b.northEast.latitude, b.northEast.longitude);
-      if (show != null) _basemap = 'sectional';
+      if (show != null) { _resetPrompt(); _basemap = 'sectional'; }
     });
     if (show != null) {
       final box = show.bounds;
@@ -2649,28 +2729,38 @@ class _MapScreenState extends State<MapScreen> {
     }
   }
 
-  void _selectSectional() {
-    final camera = _mapCtrl.camera;
-    final b = camera.visibleBounds;
+  Widget _chartPrompt() {
+    final sectional = _basemap == 'sectional';
+    if (_promptHidden || _checkingCharts || _chartPack == null ||
+        (sectional ? _chartExtent.startsWith('Inside') : !(_offlineNetwork || _tileFailure))) {
+      return const SizedBox.shrink();
+    }
+    if (!_mapReady) return const SizedBox.shrink();
+    final point = _mapCtrl.camera.center;
+    final here = _packHere(point);
+    final local = _containsPoint(ChartPack.bounds, point) || here?.store.installed == true;
+    final offer = !sectional && local;
+    final reason = _offlineNetwork ? 'Offline' : 'Tile errors';
+    final gap = !local && here != null ? 'Available: ${here.name}' :
+        local ? 'Check chart edges' : 'No local chart here';
+    return ChartPrompt(
+      message: offer ? '$reason • Chart stored here' : sectional ? gap : '$reason • $gap',
+      label: offer ? 'Use sectional' : 'Charts',
+      onAction: offer ? () => _selectSectional(closeSheet: false) : _manageCharts,
+      onClose: () => setState(() => _promptHidden = true),
+    );
+  }
+
+  void _selectSectional({bool closeSheet = true}) {
+    final b = _mapCtrl.camera.visibleBounds;
     final extent = coverage(_regions, b.southWest.latitude, b.southWest.longitude,
         b.northEast.latitude, b.northEast.longitude);
     setState(() {
+      _resetPrompt();
       _basemap = 'sectional';
       _chartExtent = extent;
     });
-    Navigator.pop(context);
-    if (!extent.startsWith('Inside')) {
-      final center = camera.center;
-      final nearby = _regions.where((p) => !p.store.installed &&
-          center.longitude >= p.bounds[0] && center.longitude <= p.bounds[2] &&
-          center.latitude >= p.bounds[1] && center.latitude <= p.bounds[3]);
-      final messenger = ScaffoldMessenger.of(context);
-      messenger.hideCurrentSnackBar();
-      messenger.showSnackBar(SnackBar(
-        content: Text(nearby.isEmpty ? extent : '$extent. Available near center: ${nearby.first.name}'),
-        action: SnackBarAction(label: 'Regional charts', onPressed: _manageCharts),
-      ));
-    }
+    if (closeSheet) Navigator.pop(context);
   }
 
   void _showLayerSheet() {
@@ -2700,7 +2790,7 @@ class _MapScreenState extends State<MapScreen> {
                     title: Text(entry.$2),
                     trailing: _basemap == entry.$1 ? const Icon(Icons.check, color: Color(0xFF00E5FF)) : null,
                     onTap: () {
-                      setState(() => _basemap = entry.$1);
+                      setState(() { _resetPrompt(); _basemap = entry.$1; });
                       Navigator.pop(context);
                     },
                   ),

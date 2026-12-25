@@ -71,6 +71,61 @@
         -83.4,
         36.05
       ]
+    },
+    {
+      "id": "alabama",
+      "name": "Alabama • Huntsville to Montgomery",
+      "source": "Atlanta",
+      "bounds": [
+        -87.85,
+        32.06,
+        -85.1,
+        35.1
+      ]
+    },
+    {
+      "id": "gulf",
+      "name": "Gulf Coast • Pensacola & Dothan",
+      "source": "New_Orleans",
+      "bounds": [
+        -87.85,
+        30.12,
+        -84.82,
+        32.09
+      ]
+    },
+    {
+      "id": "northflorida",
+      "name": "North Florida • Tallahassee to Jacksonville",
+      "source": "Jacksonville",
+      "bounds": [
+        -84.86,
+        29.45,
+        -80.72,
+        30.7
+      ]
+    },
+    {
+      "id": "centralflorida",
+      "name": "Central Florida • Orlando & Daytona",
+      "source": "Jacksonville",
+      "bounds": [
+        -83.35,
+        28.12,
+        -80.45,
+        29.6
+      ]
+    },
+    {
+      "id": "kentucky",
+      "name": "Kentucky • Lexington & Cumberland",
+      "source": "Cincinnati",
+      "bounds": [
+        -84.9,
+        36.025,
+        -82.95,
+        38.6
+      ]
     }
   ]
 }

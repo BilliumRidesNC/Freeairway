@@ -1,7 +1,7 @@
-name: Phase 2.17 sectional pilot validation APK
+name: Phase 2.18 Southeast validation APK
 on:
   push:
-    branches: ['phase2/217-national-sectionals']
+    branches: ['phase2/218-southeast']
   workflow_dispatch:
 permissions:
   contents: read
@@ -35,7 +35,10 @@ jobs:
           echo "82a81c247cc4eeb583aa0fd0c52a507a88bba64c0ce3c2f9a88fe127ec2327ae  assets/charts/nc-east.json" | sha256sum -c -
           python scripts/verify_chart_downloads.py "$url"
           /usr/bin/python3 -m unittest discover -s test -p 'test_sectional_pilot.py' -v
-          /usr/bin/python3 scripts/build_pilot.py
+          se="https://github.com/$GITHUB_REPOSITORY/releases/download/se218-20261224"
+          curl --retry 3 -fsSL "$se/catalog.json" -o assets/charts/regions.json
+          echo "b8961ed757558a2dc1a8468248401d0122331be29a9bf28fc9731c654e248fcf  assets/charts/regions.json" | sha256sum -c -
+          python scripts/check_southeast.py "$se"
       - uses: actions/upload-artifact@v4
         with:
           name: FAA-regional-airspace-preview
@@ -92,13 +95,11 @@ jobs:
                   assert hashlib.sha256(payload).hexdigest() == meta['sha256'], name
           print('All regional assets and nine registry shards verified inside APK')
           PY
-      - run: cp build/app/outputs/flutter-apk/app-debug.apk FreeAirway-217.apk && test -s tennessee.fapack
+      - run: cp build/app/outputs/flutter-apk/app-debug.apk FreeAirway-218.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: FreeAirway-Phase217-Sectionals-APK
-          path: |
-            FreeAirway-217.apk
-            tennessee.fapack
+          name: FreeAirway-Phase218-Southeast-APK
+          path: FreeAirway-218.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
