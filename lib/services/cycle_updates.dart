@@ -126,7 +126,10 @@ class CycleUpdates extends ChangeNotifier {
           'Current on the 56-day schedule • next ${base.endLabel}');
       return;
     }
-    if (packs.length!=9) { report('Chart catalog unavailable • retry after restart'); return; }
+    // Ground-test imports belong only to the bundled edition. Never request
+    // them from the legacy publisher or carry them into a new edition.
+    final managed = packs.where((p) => !p.importOnly).toList();
+    if (managed.length!=9) { report('Chart catalog unavailable • retry after restart'); return; }
     busy=true;
     retry=now.add(const Duration(hours: 2));
     final client=clientFactory();
@@ -169,7 +172,7 @@ class CycleUpdates extends ChangeNotifier {
       if (sha256.convert(utf8.encode(raw)).toString()!=digest) throw const FormatException();
       final edition=Edition.parse(dir,tag,raw);
       await dir.create(recursive:true);
-      final selected=packs.where((p)=>p.store.installed || p.store.damaged).map((p)=>p.id).toSet();
+      final selected=managed.where((p)=>p.store.installed || p.store.damaged).map((p)=>p.id).toSet();
       for (final p in [edition.core,...edition.regions]) {
         if (p!=edition.core && !selected.contains(p.id)) {
           if (await p.store.root.exists()) await p.store.root.delete(recursive:true);
