@@ -3,14 +3,12 @@ on:
   schedule:
     - cron: '47 4,10,16,22 * * *'
   workflow_dispatch:
-  push:
-    branches: ['phase2/218-southeast']
-    paths: ['scripts/build_southeast.py', 'scripts/sectionals.json', '.github/workflows/southeast.yml']
 permissions:
   contents: read
 concurrency: southeast-edition
 jobs:
   build:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     outputs:
@@ -26,7 +24,6 @@ jobs:
           set -euo pipefail
           legacy=$(python3 scripts/build_cycle.py tag)
           tag=se218-${legacy#vfr-}
-          if [[ "$GITHUB_REF" != refs/heads/main && ("$GITHUB_REF" != refs/heads/phase2/218-southeast || "$tag" != se218-20261224) ]]; then exit 0; fi
           if [[ "$(gh release view "$tag" --json isDraft --jq .isDraft || true)" == false ]]; then exit 0; fi
           mkdir feed
           if [[ "$legacy" == vfr-20261224 ]]; then
@@ -54,7 +51,7 @@ jobs:
           if-no-files-found: error
   publish:
     needs: build
-    if: needs.build.outputs.tag != ''
+    if: github.ref == 'refs/heads/main' && needs.build.outputs.tag != ''
     permissions:
       contents: write
     runs-on: ubuntu-latest

@@ -1,8 +1,6 @@
 name: Southeast crop review
 on:
-  push:
-    branches: ['phase2/218-southeast']
-    paths: ['.github/workflows/sectional-review.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
