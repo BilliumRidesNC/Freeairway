@@ -1,3 +1,4 @@
+import 'widgets/route_summary_metrics.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
@@ -1643,12 +1644,11 @@ class _MapScreenState extends State<MapScreen> {
               padding: const EdgeInsets.symmetric(vertical: 4),
               child: Row(
                 children: [
-                  _stat('DIST', _routeRestoreError != null || _route.length < 2 ? '—' : '${totalNm.toStringAsFixed(1)} NM'),
-                  const SizedBox(width: 14),
-                  _stat('ETE STILL', totalHours != null ? formatEte(totalHours) : '—'),
-                  const SizedBox(width: 14),
-                  _stat('FUEL STILL', totalFuel != null ? '${totalFuel.toStringAsFixed(1)} gal' : '—'),
-                  const Spacer(),
+                  Expanded(child: RouteSummaryMetrics(
+                    distance: _routeRestoreError != null || _route.length < 2 ? '—' : '${totalNm.toStringAsFixed(1)} NM',
+                    ete: totalHours != null ? formatEte(totalHours) : '—',
+                    fuel: totalFuel != null ? '${totalFuel.toStringAsFixed(1)} gal' : '—',
+                  )),
                   if (diffs.isNotEmpty)
                     Container(
                       margin: const EdgeInsets.only(right: 6),
@@ -1757,7 +1757,7 @@ class _MapScreenState extends State<MapScreen> {
   void _openFlightWeather(List<Waypoint> waypoints) {
     final stations = [
       for (final w in waypoints)
-        WeatherWaypoint(w.id, w.isVor ? null : w.weatherId.toUpperCase()),
+        WeatherWaypoint(w.id, w.isVor ? null : w.weatherId.toUpperCase(), lat: w.pos.latitude, lon: w.pos.longitude),
     ];
     final initial = <String, StationWeather>{
       for (final w in waypoints.where((w) => !w.isVor))

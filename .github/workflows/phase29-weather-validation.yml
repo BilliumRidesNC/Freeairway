@@ -1,7 +1,7 @@
-name: Phase 2.9 flight weather validation APK
+name: Phase 2.10 aloft validation APK
 on:
   push:
-    branches: ['phase2/weather-improvements']
+    branches: ['phase2/aloft-and-route-bar']
   workflow_dispatch:
 permissions:
   contents: read
@@ -81,7 +81,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: FreeAirway-Phase29-Weather-APK
+          name: FreeAirway-Phase210-Aloft-APK
           path: build/app/outputs/flutter-apk/app-debug.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
