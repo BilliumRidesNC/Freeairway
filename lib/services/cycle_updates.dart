@@ -75,7 +75,7 @@ class CycleUpdates extends ChangeNotifier {
   String status='Automatic checks while open • Wi-Fi only';
   DateTime? retry;
   Edition? current;
-  final prefs=SharedPreferencesAsync();
+  late final prefs=SharedPreferencesAsync();
   Future<Directory> get root async => testRoot ?? Directory('${(await getApplicationSupportDirectory()).path}/vfr');
   void report(String value) { status=value; notifyListeners(); }
 
@@ -88,6 +88,7 @@ class CycleUpdates extends ChangeNotifier {
 
   Future<void> restore() async {
     if (testRoot==null) enabled=await prefs.getBool('vfr.auto') ?? true;
+    if (!enabled) status = 'Automatic updates paused';
     final folder=await root;
     final pointer=File('${folder.path}/active');
     if (!await pointer.exists()) return;
