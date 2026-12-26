@@ -81,6 +81,8 @@ class Edition {
 class CycleUpdates extends ChangeNotifier {
   final DateTime Function() clock;
   final http.Client Function() clientFactory;
+  http.Client? _active;
+  void cancelPending() => _active?.close();
   final Directory? testRoot;
   final Stream<List<ConnectivityResult>>? testNetwork;
   final Future<int?> Function() readSpace;
@@ -152,6 +154,7 @@ class CycleUpdates extends ChangeNotifier {
     busy=true;
     retry=now.add(const Duration(hours: 2));
     final client=clientFactory();
+    _active=client;
     StreamSubscription<List<ConnectivityResult>>? subscription;
     try {
       report('Checking Wi-Fi…');
@@ -222,6 +225,7 @@ class CycleUpdates extends ChangeNotifier {
       report('Update incomplete • check Wi-Fi and storage. Previous edition retained.');
     } finally {
       await subscription?.cancel();
+      _active=null;
       client.close();
       busy=false;
       notifyListeners();
