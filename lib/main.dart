@@ -19,6 +19,8 @@ import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'models/database_currency.dart';
+import 'models/alpha_status.dart';
+import 'widgets/alpha_status_page.dart';
 import 'models/region_selection.dart';
 import 'widgets/region_controls.dart';
 import 'models/airport_visibility.dart';
@@ -42,6 +44,8 @@ part 'services/saved_route.dart';
 
 void main() => runApp(const FreeAirwayApp());
 
+const _onlineKey = 'freeairway_online_v1';
+
 class FreeAirwayApp extends StatelessWidget {
   const FreeAirwayApp({super.key});
 
@@ -58,7 +62,11 @@ class FreeAirwayApp extends StatelessWidget {
           surface: Color(0xFF101820),
         ),
       ),
-      home: const MapScreen(),
+      home: NetworkGate(
+        read: () => SharedPreferencesAsync().getBool(_onlineKey),
+        write: (value) => SharedPreferencesAsync().setBool(_onlineKey, value),
+        builder: (online) => MapScreen(online: online),
+      ),
     );
   }
 }
@@ -220,14 +228,15 @@ class RegionPack {
 // ============================================================================
 
 class MapScreen extends StatefulWidget {
-  const MapScreen({super.key});
+  final bool online;
+  const MapScreen({super.key, required this.online});
   @override
   State<MapScreen> createState() => _MapScreenState();
 }
 
 enum _SheetTab { route, navlog, fuel, airport }
 
-class _MapScreenState extends State<MapScreen> {
+class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   final MapController _mapCtrl = MapController();
   final TextEditingController _searchCtrl = TextEditingController();
 
@@ -293,7 +302,8 @@ class _MapScreenState extends State<MapScreen> {
   late List<Waypoint> _orderedWaypoints;
   late Set<String> _labelIds;
   double _zoom = 7.4;
-  bool _showWarning = true;
+  late bool _online;
+  DateTime? _registryDate;
   bool _tapToAdd = false;
   bool _sheetExpanded = false;
   _SheetTab _activeTab = _SheetTab.route;
@@ -413,6 +423,12 @@ class _MapScreenState extends State<MapScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _online = widget.online;
+    if (!_online) {
+      _basemap = 'sectional';
+      _liveWx.pause(true);
+    }
     _updates.addListener(_cycleChanged);
     _liveWx.addListener(_weatherChanged);
     unawaited(_watchMapNetwork());
@@ -422,6 +438,52 @@ class _MapScreenState extends State<MapScreen> {
       if (mounted) setState(() {});
     });
     _initApp();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (mounted && state == AppLifecycleState.resumed) {
+      setState(() {});
+      _checkCycle();
+      _scheduleWeather();
+    }
+  }
+
+  AlphaStatus _alphaStatus() => AlphaStatus(
+    now: DateTime.now().toUtc(),
+    nasr: DataWindow.nasr(_nasrCycle),
+    airspace: DataWindow(_airspacePack?.effective, _airspacePack?.expires),
+    charts: DataWindow(_chartPack?.effective, _chartPack?.expires),
+    registry: _registryDate, online: _online, demo: _demoMode,
+    packIssue: _databaseLoading || _databaseLoadIssue != null,
+    checking: _checkingCharts || _updates.busy,
+    routeError: _routeRestoreError != null,
+    saveError: _saveFailed || _aircraftSaveFailed || _visibilitySaveFailed,
+    tileError: _tileFailure,
+    installed: _offline.length,
+    damaged: _regions.where((p) => p.store.damaged).length,
+    failedWx: _wxTargets.where(_liveWx.failed).length,
+  );
+
+  Future<void> _setOnline(bool value) async {
+    await _prefs.setBool(_onlineKey, value);
+    if (!mounted) return;
+    _liveWx.pause(!value || _demoMode);
+    if (!value) _updates.cancelPending();
+    setState(() {
+      _online = value;
+      _resetPrompt();
+      _basemap = value ? 'street' : 'sectional';
+      _refreshExtent();
+    });
+    _checkCycle();
+    _scheduleWeather();
+  }
+
+  void _showData() {
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => AlphaStatusPage(status: _alphaStatus, change: _setOnline),
+    ));
   }
 
   void _cycleChanged() {
@@ -436,7 +498,7 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   void _checkCycle() {
-    if (!_checkingCharts && !_initializing && !_demoMode && _chartPack != null) {
+    if (_online && !_checkingCharts && !_initializing && !_demoMode && _chartPack != null) {
       unawaited(_updates.check(_chartPack!, _regions));
     }
   }
@@ -473,6 +535,13 @@ class _MapScreenState extends State<MapScreen> {
 
   Future<void> _initApp() async {
     try {
+      try {
+        final raw = await rootBundle.loadString('assets/data/aircraft_registry_manifest.json');
+        final date = jsonDecode(raw)['sourceDate'] as String;
+        if (databaseCurrency(date, DateTime.now()) != DatabaseCurrency.unknown) {
+          _registryDate = DateTime.parse('${date}T00:00:00Z');
+        }
+      } catch (_) { /* Registry status must not block route recovery. */ }
       _chartPack = await ChartPack.load();
       unawaited(_restoreCharts());
       _airspacePack = await AirspacePack.load();
@@ -494,6 +563,7 @@ class _MapScreenState extends State<MapScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _networkWatch?.cancel();
     _errorReset?.cancel();
     _verifying.dispose();
@@ -927,7 +997,7 @@ class _MapScreenState extends State<MapScreen> {
 
   void _scheduleWeather() {
     _weatherTimer?.cancel();
-    if (!_initializing && !_demoMode && mounted) {
+    if (_online && !_initializing && !_demoMode && mounted) {
       _weatherTimer = Timer(const Duration(milliseconds: 350), () => _fetchLiveMetars());
     }
   }
@@ -942,7 +1012,7 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   Future<void> _fetchLiveMetars({bool force=false}) async {
-    if (!mounted || _initializing || _demoMode) return;
+    if (!mounted || !_online || _initializing || _demoMode) return;
     final camera = _mapReady ? _mapCtrl.camera : null;
     final bounds = camera?.visibleBounds;
     final selected = _selected;
@@ -1333,7 +1403,7 @@ class _MapScreenState extends State<MapScreen> {
                   minNativeZoom: 7,
                   maxNativeZoom: 12,
                 )
-              else
+              else if (_online)
                 NetworkBasemap(
                   key: ValueKey(_basemap),
                   url: _tileUrl,
@@ -1455,8 +1525,7 @@ class _MapScreenState extends State<MapScreen> {
 
           // Search and map controls share a layout so they cannot overlap.
           MapHeaderLayout(
-            warning: _showWarning
-                ? Container(
+            warning: Container(
                     margin: const EdgeInsets.fromLTRB(10, 6, 10, 4),
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                     decoration: BoxDecoration(
@@ -1470,20 +1539,20 @@ class _MapScreenState extends State<MapScreen> {
                         const SizedBox(width: 6),
                         const Expanded(
                           child: Text(
-                            'ALPHA PROTOTYPE — VERIFY AGAINST OFFICIAL FAA DATA',
+                            'ALPHA • GROUND TEST ONLY • VERIFY FAA DATA',
                             style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFFFCD34D)),
                           ),
                         ),
                         IconButton(
-                          tooltip: 'Dismiss warning',
+                          tooltip: 'Data, privacy and diagnostics',
                           padding: EdgeInsets.zero,
                           constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                          icon: const Icon(Icons.close, color: Color(0xFFFCD34D), size: 16),
-                          onPressed: () => setState(() => _showWarning = false),
+                          icon: const Icon(Icons.info_outline, color: Color(0xFFFCD34D), size: 18),
+                          onPressed: _showData,
                         ),
                       ],
                     ),
-                  ) : null,
+                  ),
             search: Container(
               margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -1540,9 +1609,9 @@ class _MapScreenState extends State<MapScreen> {
                 ),
                 _floatingControl(
                   icon: Icons.refresh,
-                  tooltip: 'Refresh Live Weather',
+                  tooltip: _online ? 'Refresh Live Weather' : 'Local only • Data & privacy',
                   loading: _liveWx.busy,
-                  onPressed: () => _fetchLiveMetars(force:true),
+                  onPressed: _online ? () => _fetchLiveMetars(force:true) : _showData,
                 ),
                 _floatingControl(
                   icon: Icons.my_location,
@@ -1616,8 +1685,13 @@ class _MapScreenState extends State<MapScreen> {
         databaseCurrency(_nasrCycle, now) == DatabaseCurrency.withinCycle;
     final chart = _chartPack;
     final air = _airspacePack;
+    final soon = _alphaStatus().windows.entries
+        .where((e) => e.value.at(now) == WindowState.soon)
+        .map((e) => e.key).join(', ');
     final summary = [
+      if (!_online) 'Local only • Online services off',
       if (!inWindow) _databaseStatus,
+      if (soon.isNotEmpty) 'Expires within 7 days • $soon',
       if (_basemap == 'sectional' && chart != null) ...[
         if (chart.currency(now) != 'WITHIN PUBLISHED DATES') 'Chart: ${chart.currency(now)}',
         _checkingCharts ? 'Verifying offline charts… • Ground test' :
@@ -1834,7 +1908,7 @@ class _MapScreenState extends State<MapScreen> {
     };
     Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => FlightWeatherPage(
-        waypoints: stations, demo: _demoMode, initial: initial,
+        waypoints: stations, demo: _demoMode, initial: initial, online: _online,
         store: _liveWx, corridor: route && !_demoMode ? _routeCorridor() : const []),
     ));
   }
@@ -2613,7 +2687,7 @@ class _MapScreenState extends State<MapScreen> {
     final show = await Navigator.of(context).push<RegionChart>(MaterialPageRoute(
       builder: (_) => ListenableBuilder(
         listenable: _updates,
-        builder: (_, child) => ChartManager(_chartPack!, _regions, _updates, _demoMode,
+        builder: (_, child) => ChartManager(_chartPack!, _regions, _updates, _demoMode, online: _online,
           view: view),
       ),
     ));
@@ -2683,12 +2757,19 @@ class _MapScreenState extends State<MapScreen> {
             Expanded(child: SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                ListTile(
+                  leading: const Icon(Icons.privacy_tip_outlined),
+                  title: const Text('Data & privacy'),
+                  subtitle: Text('${_online ? "Online enabled" : "Local only"} • Database dates and diagnostics'),
+                  onTap: () { Navigator.pop(sheetContext); _showData(); },
+                ),
                 const Text('BASEMAP', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white54)),
                 for (final entry in [('street', 'Street (OpenStreetMap)'), ('sat', 'Satellite (Esri)')])
                   ListTile(
+                    enabled: _online,
                     title: Text(entry.$2),
                     trailing: _basemap == entry.$1 ? const Icon(Icons.check, color: Color(0xFF00E5FF)) : null,
-                    onTap: () {
+                    onTap: !_online ? null : () {
                       setState(() { _resetPrompt(); _basemap = entry.$1; });
                       Navigator.pop(context);
                     },
@@ -2749,7 +2830,7 @@ class _MapScreenState extends State<MapScreen> {
                   subtitle: const Text('Show clearly labeled sample METARs when offline'),
                   value: _demoMode,
                   onChanged: (v) {
-                    _liveWx.pause(v);
+                    _liveWx.pause(v || !_online);
                     setState(() => _demoMode = v);
                     if (!v) _scheduleWeather();
                     Navigator.pop(context);

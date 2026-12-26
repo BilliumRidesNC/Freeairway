@@ -1,7 +1,7 @@
 name: FreeAirway verified Android ground-test APK
 on:
   push:
-    branches: [main, 'phase2/223c-weather-corridor']
+    branches: [main, 'phase2/223d-data-privacy']
   workflow_dispatch:
 permissions:
   contents: read
@@ -80,7 +80,7 @@ jobs:
         run: |
           number=$((GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))
           echo "BUILD_NUMBER=$number" >> "$GITHUB_ENV"
-          flutter build apk --debug --build-number="$number"
+          flutter build apk --debug --build-number="$number" --dart-define="FA_BUILD=$number" --dart-define="FA_REV=${GITHUB_SHA:0:8}"
       - name: Check packaged catalogs, airspace, charts and registry
         run: |
           set -euo pipefail
@@ -90,11 +90,11 @@ jobs:
             echo "Ground testing only • build $BUILD_NUMBER • $GITHUB_SHA"
             cat checked.json
           } >> "$GITHUB_STEP_SUMMARY"
-          cp "$apk" "FreeAirway-223C-$BUILD_NUMBER.apk"
+          cp "$apk" "FreeAirway-223D-$BUILD_NUMBER.apk"
       - uses: actions/upload-artifact@v4
         with:
-          name: FreeAirway-223C-${{ env.BUILD_NUMBER }}-${{ github.sha }}
-          path: FreeAirway-223C-*.apk
+          name: FreeAirway-223D-${{ env.BUILD_NUMBER }}-${{ github.sha }}
+          path: FreeAirway-223D-*.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:

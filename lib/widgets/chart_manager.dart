@@ -13,8 +13,9 @@ class ChartManager extends StatefulWidget {
   final List<RegionChart> regions;
   final CycleUpdates updates;
   final bool demo;
+  final bool online;
   final LatLngBounds? view;
-  const ChartManager(this.base, this.regions, this.updates, this.demo, {super.key, this.view});
+  const ChartManager(this.base, this.regions, this.updates, this.demo, {super.key, this.view, this.online = true});
 
   @override
   State<ChartManager> createState() => _ChartManagerState();
@@ -66,7 +67,7 @@ class _ChartManagerState extends State<ChartManager> {
   }
 
   Future<void> change(RegionChart pack, String action) async {
-    if (busy) return;
+    if (busy || (!widget.online && action == 'download')) return;
     widget.updates.managing = true;
     setState(() { active = pack; received = 0; cancelled = false; });
     String? message;
@@ -160,7 +161,7 @@ class _ChartManagerState extends State<ChartManager> {
           if (!installed)
             TextButton(onPressed: busy ? null : () => change(pack, 'import'), child: const Text('Import')),
           if (installed || !pack.importOnly) FilledButton.icon(
-            onPressed: busy ? null : () {
+            onPressed: busy || (!widget.online && !installed) ? null : () {
               if (installed) {
                 Navigator.pop(context, pack);
               } else {
@@ -196,13 +197,13 @@ class _ChartManagerState extends State<ChartManager> {
           title: const Text('Automatic sectional updates'),
           subtitle: const Text('Wi-Fi while the app is open. Updates the core and installed regions together. Keep room for a second copy.'),
           value: widget.updates.enabled,
-          onChanged: busy || widget.demo ? null : widget.updates.toggle,
+          onChanged: busy || !widget.online || widget.demo ? null : widget.updates.toggle,
         ),
         if (widget.updates.busy) const LinearProgressIndicator(),
-        Text(widget.demo ? 'Updates disabled in demo mode' : widget.updates.status,
+        Text(!widget.online ? 'Local only • Downloads and updates paused' : widget.demo ? 'Updates disabled in demo mode' : widget.updates.status,
           style: const TextStyle(color: Colors.amberAccent)),
         OutlinedButton.icon(
-          onPressed: busy || widget.demo ? null : () => widget.updates.check(widget.base,widget.regions,manual:true),
+          onPressed: busy || !widget.online || widget.demo ? null : () => widget.updates.check(widget.base,widget.regions,manual:true),
           icon: const Icon(Icons.sync), label: const Text('Check now'),
         ),
         const SizedBox(height: 12),

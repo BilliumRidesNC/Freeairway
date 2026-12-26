@@ -17,12 +17,13 @@ class WeatherWaypoint {
 class FlightWeatherPage extends StatefulWidget {
   final List<WeatherWaypoint> waypoints;
   final bool demo;
+  final bool online;
   final StationStore? store;
   final List<String> corridor;
   final Map<String, StationWeather> initial;
   final Future<bool> Function(Uri)? openExternal;
   const FlightWeatherPage({super.key, required this.waypoints,
-    required this.demo, required this.initial, this.store, this.corridor = const [], this.openExternal});
+    required this.demo, required this.initial, this.online = true, this.store, this.corridor = const [], this.openExternal});
   @override
   State<FlightWeatherPage> createState() => _FlightWeatherPageState();
 }
@@ -33,6 +34,7 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
       widget.demo ? widget.initial[id] : _store[id];
   void _changed() { if (mounted) setState(() {}); }
   Map<String, TerminalForecast> _tafs = {};
+  bool get _blocked => widget.demo || !widget.online;
   bool _busy = false, _queried = false;
   String? _error, _gfaError;
   DateTime? _lastRequest;
@@ -65,7 +67,7 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
       http.get(uri, headers: {'User-Agent': 'FreeAirway/0.5-alpha'});
 
   Future<void> _refresh() async {
-    if (_busy || widget.demo || _observations.isEmpty || _cooldown(_lastRequest)) return;
+    if (_busy || _blocked || _observations.isEmpty || _cooldown(_lastRequest)) return;
     setState(() {
       _busy = true;
       _lastRequest = DateTime.now();
@@ -91,7 +93,7 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
   }
 
   Future<void> _openGfa() async {
-    if (widget.demo) return;
+    if (_blocked) return;
     setState(() => _gfaError = null);
     try {
       final uri = Uri.https('aviationweather.gov', '/gfa/');
@@ -193,12 +195,14 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
         const Text('GROUND TEST • NOAA Aviation Weather Center',
             style: TextStyle(color: Colors.amberAccent, fontWeight: FontWeight.bold)),
         const Text('Station reports and optional model point forecasts. Not a route corridor forecast, ETA forecast, complete weather briefing or flight safety determination.'),
+        if (!widget.online) const Text('Local only • Online services off. Previously received reports may still appear.',
+            style: TextStyle(color: Colors.amberAccent)),
         if (widget.demo) const Text('DEMO MODE — live forecasts disabled. Turn off demo mode to retrieve official reports.',
             style: TextStyle(color: Colors.amberAccent)),
         Text('Current METARs: $current / ${_eligible.length} unique eligible stations.'),
         if (_eligible.length > 30) const Text('TAFs limited to the first 30 route stations. METARs include all eligible stations.'),
         OutlinedButton.icon(
-          onPressed: _busy || widget.demo || _observations.isEmpty || _cooldown(_lastRequest) ? null : _refresh,
+          onPressed: _busy || _blocked || _observations.isEmpty || _cooldown(_lastRequest) ? null : _refresh,
           icon: const Icon(Icons.refresh),
           label: Text(_busy ? 'Retrieving…' : _cooldown(_lastRequest) ? 'Refresh (wait 60 sec)' : 'Refresh METARs & TAFs'),
         ),
@@ -206,7 +210,7 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
         if (widget.corridor.isNotEmpty && !widget.demo) _nearby(),
         for (final waypoint in widget.waypoints) ...[
           _station(waypoint, now),
-          if (!widget.demo && waypoint.lat != null && waypoint.lon != null)
+          if (!_blocked && waypoint.lat != null && waypoint.lon != null)
             AloftPanel(waypoint.id, waypoint.lat!, waypoint.lon!),
         ],
         const Divider(),
@@ -215,9 +219,9 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
         const Text('NOAA discontinued the legacy U.S. FD wind tables after the NAM model retirement. Use the official graphical forecast for winds and temperature. Select the forecast time and altitude on NOAA’s site.'),
         const Text('External reference. Automatic navlog input is disabled. Internet required.'),
         OutlinedButton.icon(
-          onPressed: widget.demo ? null : _openGfa,
+          onPressed: _blocked ? null : _openGfa,
           icon: const Icon(Icons.open_in_new),
-          label: Text(widget.demo ? 'Official winds disabled in demo mode' : 'Open NOAA graphical winds'),
+          label: Text(!widget.online ? 'Online services off' : widget.demo ? 'Official winds disabled in demo mode' : 'Open NOAA graphical winds'),
         ),
         const SelectableText('https://aviationweather.gov/gfa/'),
         if (_gfaError != null) Text(_gfaError!, style: const TextStyle(color: Colors.amberAccent)),
