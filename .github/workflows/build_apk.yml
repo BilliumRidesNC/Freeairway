@@ -1,7 +1,7 @@
 name: FreeAirway verified Android ground-test APK
 on:
   push:
-    branches: [main, 'phase2/223a-build-parity']
+    branches: [main, 'phase2/223b-route-integrity']
   workflow_dispatch:
 permissions:
   contents: read
@@ -90,11 +90,11 @@ jobs:
             echo "Ground testing only • build $BUILD_NUMBER • $GITHUB_SHA"
             cat checked.json
           } >> "$GITHUB_STEP_SUMMARY"
-          cp "$apk" "FreeAirway-223A-$BUILD_NUMBER.apk"
+          cp "$apk" "FreeAirway-223B-$BUILD_NUMBER.apk"
       - uses: actions/upload-artifact@v4
         with:
-          name: FreeAirway-223A-${{ env.BUILD_NUMBER }}-${{ github.sha }}
-          path: FreeAirway-223A-*.apk
+          name: FreeAirway-223B-${{ env.BUILD_NUMBER }}-${{ github.sha }}
+          path: FreeAirway-223B-*.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
