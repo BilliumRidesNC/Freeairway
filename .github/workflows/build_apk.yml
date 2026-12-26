@@ -92,7 +92,9 @@ jobs:
           apk=build/app/outputs/flutter-apk/app-debug.apk
           signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
           "$signer" verify --print-certs "$apk" | tee signer.txt
-          grep -Fx 'Signer #1 certificate SHA-256 digest: 5296f69473905649a50e83d2d533b7ccd3c870472fde984b727fe57389bc1b1a' signer.txt
+          # Compare the complete set of signer fingerprints across SDK output formats.
+          fingerprints=$(awk '/Signer.*certificate SHA-256 digest:/ {print $NF}' signer.txt | sort -u)
+          test "$fingerprints" = '5296f69473905649a50e83d2d533b7ccd3c870472fde984b727fe57389bc1b1a'
           python scripts/verify_alpha_apk.py "$apk" --compare | tee checked.json
           {
             echo "Ground testing only • build $BUILD_NUMBER • $GITHUB_SHA"
