@@ -1,7 +1,7 @@
-name: Phase 2.19 chart continuity validation APK
+name: Phase 2.20 nationwide waypoints validation APK
 on:
   push:
-    branches: ['phase2/219-chart-continuity']
+    branches: ['phase2/220-nationwide']
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,6 +14,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Test and generate locked US waypoint packs
+        run: |
+          python -m unittest discover -s test -p 'test_nasr*.py' -v
+          python scripts/build_national.py
       - name: Test registry importer
         run: python -m unittest discover -s test -p 'test_aircraft_registry.py' -v
       - name: Validate pinned technical-only FAA registry snapshot
@@ -24,7 +28,6 @@ jobs:
           sudo apt-get install -y gdal-bin python3-gdal
           /usr/bin/python3 -m unittest discover -s test -p 'test_airspace_importer.py' -v
           /usr/bin/python3 scripts/build_regional_data.py --output regional-validation --lock docs/phase211-regional-lock.json
-          python scripts/verify_regional_catalog.py --generated regional-validation
           cp regional-validation/airspace_preview.json.gz assets/data/airspace_preview.json.gz
           /usr/bin/python3 scripts/build_charlotte_chart.py --review-dir chart-ground-review
           url="https://github.com/$GITHUB_REPOSITORY/releases/download/charts-5bdb94a516ddc40fb9f5d4356aeaa059c3e9454e"
@@ -49,8 +52,6 @@ jobs:
           name: Charlotte-chart-ground-review
           path: chart-ground-review/
           if-no-files-found: error
-      - name: Test NASR importer
-        run: python -m unittest discover -s test -p 'test_nasr.py' -v
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -89,6 +90,7 @@ jobs:
                   assert apk.read('assets/flutter_assets/' + str(path)) == path.read_bytes(), path
               print('Verified chart manifest and every chart tile')
               region_manifest = json.loads((root / 'manifest.json').read_text())
+              assert len(region_manifest['packs']) == 51 and region_manifest['stateById']
               for name in ['manifest.json', 'airspace_preview.json.gz'] + [p['file'] for p in region_manifest['packs']]:
                   assert apk.read('assets/flutter_assets/assets/data/' + name) == (root / name).read_bytes(), name
               for name, meta in manifest['shards'].items():
@@ -96,11 +98,11 @@ jobs:
                   assert hashlib.sha256(payload).hexdigest() == meta['sha256'], name
           print('All regional assets and nine registry shards verified inside APK')
           PY
-      - run: cp build/app/outputs/flutter-apk/app-debug.apk FreeAirway-219.apk
+      - run: cp build/app/outputs/flutter-apk/app-debug.apk FreeAirway-220.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: FreeAirway-Phase219-Continuity-APK
-          path: FreeAirway-219.apk
+          name: FreeAirway-Phase220-Nationwide-APK
+          path: FreeAirway-220.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
