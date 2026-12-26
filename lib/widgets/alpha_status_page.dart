@@ -56,7 +56,9 @@ class _NetworkGateState extends State<NetworkGate> {
   Widget build(BuildContext context) {
     if (busy) return const Scaffold(body: Center(child:CircularProgressIndicator()));
     if (online != null) return widget.builder(online!);
-    return Scaffold(body:SafeArea(child:ListView(padding:const EdgeInsets.all(22),children:[
+    return Scaffold(body:SafeArea(child:Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch, children:[
+      Expanded(child:ListView(padding:const EdgeInsets.all(22),children:[
       const Text('FreeAirway • Android alpha',style:TextStyle(color:Colors.cyanAccent)),
       const SizedBox(height:14),
       Text('Data & privacy',style:Theme.of(context).textTheme.headlineMedium),
@@ -69,11 +71,18 @@ class _NetworkGateState extends State<NetworkGate> {
       const Text(localNotice),
       const SizedBox(height:12),
       const Text('Change this later in Layers → Data & privacy.'),
+      ])),
+      const Divider(height:1),
+      ConstrainedBox(
+        constraints: BoxConstraints(maxHeight:MediaQuery.sizeOf(context).height * .46),
+        child:SingleChildScrollView(padding:const EdgeInsets.fromLTRB(20,8,20,10),
+          child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
       if (failed) const Text('Preference storage unavailable. Retry or continue locally for this session.',
           style:TextStyle(color:Colors.amberAccent)),
       const SizedBox(height:12),
       FilledButton(onPressed:()=>_choose(true),child:const Text('Enable online services')),
       OutlinedButton(onPressed:()=>_choose(false),child:const Text('Use local data only')),
+      ]))),
     ])));
   }
 }

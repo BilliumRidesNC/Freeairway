@@ -59,13 +59,20 @@ void main() {
   });
 
   testWidgets('first use builds no map until local choice is persisted', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360,640);
+    tester.view.padding = const FakeViewPadding(bottom:48);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetPadding);
     bool? choice;
     await tester.pumpWidget(MaterialApp(home:NetworkGate(
       read:()async=>null,write:(v)async{choice=v;},
       builder:(v)=>Text('map online $v'))));
     await tester.pumpAndSettle();
     expect(find.textContaining('map online'),findsNothing);
-    await tester.ensureVisible(find.text('Use local data only'));
+    expect(find.text('Enable online services').hitTestable(),findsOneWidget);
+    expect(find.text('Use local data only').hitTestable(),findsOneWidget);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Use local data only'));
     await tester.pumpAndSettle();
