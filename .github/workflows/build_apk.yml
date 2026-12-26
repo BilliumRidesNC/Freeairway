@@ -1,51 +1,105 @@
-name: Build FreeAirway APK
-
+name: FreeAirway verified Android ground-test APK
 on:
   push:
-    branches: [ main ]
+    branches: [main, 'phase2/223a-build-parity']
   workflow_dispatch:
-
+permissions:
+  contents: read
 jobs:
-  build:
+  validate-and-build:
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
+      - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Build locked US waypoint catalog
-        run: python scripts/build_national.py
-
-      - name: Set up Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: 'temurin'
-          java-version: '17'
-
-      - name: Set up Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: 'stable'
-
-      - name: Initialize missing platform folders (first run)
-        run: flutter create . --org com.billium
-
-      - name: Get dependencies
-        run: flutter pub get
-
-      - name: Restore consistent debug keystore
+      - name: Test and generate locked US waypoint packs
         run: |
-          mkdir -p ~/.android
-          printf '%s' "${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}" | tr -d '[:space:]' | base64 -d > ~/.android/debug.keystore
-          keytool -list -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey
-
-      - name: Build Debug APK
-        run: flutter build apk --debug
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+          python -m unittest discover -s test -p 'test_nasr*.py' -v
+          python scripts/build_national.py
+      - name: Test registry importer
+        run: python -m unittest discover -s test -p 'test_aircraft_registry.py' -v
+      - name: Validate pinned technical-only FAA registry snapshot
+        run: python scripts/validate_aircraft_registry_pack.py
+      - name: Build pinned FAA airspace and chart packs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gdal-bin python3-gdal
+          /usr/bin/python3 -m unittest discover -s test -p 'test_airspace_importer.py' -v
+          /usr/bin/python3 scripts/build_regional_data.py --output regional-validation --lock docs/phase211-regional-lock.json
+          cp regional-validation/airspace_preview.json.gz assets/data/airspace_preview.json.gz
+          /usr/bin/python3 scripts/build_charlotte_chart.py --review-dir chart-ground-review
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/charts-5bdb94a516ddc40fb9f5d4356aeaa059c3e9454e"
+          for index in regions.json nc-east.json; do
+            curl --retry 3 -fsSL "$url/$index" -o "assets/charts/$index"
+          done
+          echo "c108865b7de288b78e951605f9a067d4880d67e253c36ddb752fe3924ed543a8  assets/charts/regions.json" | sha256sum -c -
+          echo "82a81c247cc4eeb583aa0fd0c52a507a88bba64c0ce3c2f9a88fe127ec2327ae  assets/charts/nc-east.json" | sha256sum -c -
+          python scripts/verify_chart_downloads.py "$url"
+          /usr/bin/python3 -m unittest discover -s test -p 'test_sectional_pilot.py' -v
+          se="https://github.com/$GITHUB_REPOSITORY/releases/download/se218-20261224"
+          curl --retry 3 -fsSL "$se/catalog.json" -o assets/charts/regions.json
+          echo "b8961ed757558a2dc1a8468248401d0122331be29a9bf28fc9731c654e248fcf  assets/charts/regions.json" | sha256sum -c -
+          python scripts/check_southeast.py "$se"
+      - uses: actions/upload-artifact@v4
         with:
-          name: FreeAirway-APK
-          path: build/app/outputs/flutter-apk/app-debug.apk
+          name: FAA-regional-airspace-preview
+          path: assets/data/airspace_preview.json.gz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Charlotte-chart-ground-review
+          path: chart-ground-review/
+          if-no-files-found: error
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter pub get
+      - run: flutter test
+      - run: flutter analyze --no-fatal-infos
+      - name: Initialize Android project
+        run: |
+          flutter create . --org com.billium
+          grep -q availableBytes android/app/src/main/kotlin/com/billium/freeairway/MainActivity.kt
+          flutter pub get
+      - name: Restore existing debug signing key
+        env:
+          ANDROID_DEBUG_KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          test -n "$ANDROID_DEBUG_KEYSTORE_BASE64"
+          mkdir -p ~/.android
+          printf '%s' "$ANDROID_DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > ~/.android/debug.keystore
+          keytool -list -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey
+      - name: Build numbered ground-test APK
+        run: |
+          number=$((GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))
+          echo "BUILD_NUMBER=$number" >> "$GITHUB_ENV"
+          flutter build apk --debug --build-number="$number"
+      - name: Check packaged catalogs, airspace, charts and registry
+        run: |
+          set -euo pipefail
+          apk=build/app/outputs/flutter-apk/app-debug.apk
+          python scripts/verify_alpha_apk.py "$apk" --compare | tee checked.json
+          {
+            echo "Ground testing only • build $BUILD_NUMBER • $GITHUB_SHA"
+            cat checked.json
+          } >> "$GITHUB_STEP_SUMMARY"
+          cp "$apk" "FreeAirway-223A-$BUILD_NUMBER.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FreeAirway-223A-${{ env.BUILD_NUMBER }}-${{ github.sha }}
+          path: FreeAirway-223A-*.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Verified-build-metadata
+          path: |
+            checked.json
+            assets/charts/manifest.json
+          if-no-files-found: error
