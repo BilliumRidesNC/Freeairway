@@ -35,5 +35,5 @@ void main() {
     }));
     expect(targets, containsAll(['KBDN', 'KRDM']));
     expect(targets, isNot(contains('KEUG')));
-  }, skip: !manifest.existsSync());
+  }, skip: !File('assets/data/packs/OR.json').existsSync());
 }

@@ -28,6 +28,7 @@ class AlphaGate(unittest.TestCase):
     def test_run(self):
         ok = dict(type='testDone', result='success', testID=1)
         done = dict(type='done', success=True)
+        self.assertEqual(check(["\n", "tool notice", json.dumps(ok), json.dumps(done)]), 1)
         self.assertEqual(check(map(json.dumps, [ok, done])), 1)
         for case in [[ok], [done], [ok, dict(ok, skipped=True), done],
                      [ok, dict(ok, result='error'), done], [ok, dict(done, success=False)]]:
