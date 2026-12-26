@@ -1,4 +1,5 @@
 """Fail the Android build on missing, altered or internally inconsistent assets."""
+from datetime import datetime, timedelta, timezone
 import gzip
 import hashlib
 import json
@@ -11,6 +12,20 @@ import zipfile
 def require(ok, what):
     if not ok:
         raise ValueError(what)
+
+
+def check_dates(cycle, air, chart, now):
+    start = datetime.strptime(cycle, '%Y-%m-%d').replace(tzinfo=timezone.utc)
+    require(start.strftime('%Y-%m-%d') == cycle, 'Malformed cycle')
+    # Date-only NASR metadata cannot resolve the exact transition hour.
+    require(now >= start + timedelta(days=1), 'Waypoint cycle future or transitioning')
+    end = start + timedelta(days=28)
+    require(now < end, 'Waypoint cycle expired')
+    for label, item in [('Airspace', air), ('Sectional', chart)]:
+        a, b = (datetime.fromisoformat(item[k]) for k in ('effective', 'expires'))
+        require(a.tzinfo and b.tzinfo and a <= now < b, label + ' outside validity')
+        end = min(end, b)
+    return end.isoformat()
 
 
 def verify(apk, root=None):
@@ -70,7 +85,8 @@ def verify(apk, root=None):
     require(len(registry['shards']) == 9, 'Registry incomplete')
     for name, shard in registry['shards'].items():
         require(hashlib.sha256(read('data/' + name)).hexdigest() == shard['sha256'], name)
-    return dict(weatherStations=len(stations), waypoints=len(ids), cycle=catalog['cycle'], chartTiles=len(tiles),
+    cutoff = check_dates(catalog['cycle'], air, chart, datetime.now(timezone.utc))
+    return dict(firstCutoff=cutoff, weatherStations=len(stations), waypoints=len(ids), cycle=catalog['cycle'], chartTiles=len(tiles),
                 chartExpires=chart['expires'], airspaceFeatures=len(air['features']),
                 airspaceExpires=air['expires'], registryDate=registry['sourceDate'])
 
