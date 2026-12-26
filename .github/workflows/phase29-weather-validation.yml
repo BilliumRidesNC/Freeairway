@@ -1,7 +1,7 @@
-name: Phase 2.20 nationwide waypoints validation APK
+name: Phase 2.21 marker density validation APK
 on:
   push:
-    branches: ['phase2/220-nationwide']
+    branches: ['phase2/221-marker-density']
   workflow_dispatch:
 permissions:
   contents: read
@@ -98,11 +98,11 @@ jobs:
                   assert hashlib.sha256(payload).hexdigest() == meta['sha256'], name
           print('All regional assets and nine registry shards verified inside APK')
           PY
-      - run: cp build/app/outputs/flutter-apk/app-debug.apk FreeAirway-220.apk
+      - run: cp build/app/outputs/flutter-apk/app-debug.apk FreeAirway-221.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: FreeAirway-Phase220-Nationwide-APK
-          path: FreeAirway-220.apk
+          name: FreeAirway-Phase221-Markers-APK
+          path: FreeAirway-221.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:

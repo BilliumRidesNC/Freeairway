@@ -462,6 +462,9 @@ class _MapScreenState extends State<MapScreen> {
 
   // Reuse the filtered list and label layout across weather and UI updates.
   Object? _markerKey;
+  late List<Waypoint> _eligibleWaypoints;
+  late MarkerIndex _markerIndex;
+  int? _densityBand;
   late List<Waypoint> _orderedWaypoints;
   late Set<String> _labelIds;
   double _zoom = 7.4;
@@ -1434,22 +1437,34 @@ class _MapScreenState extends State<MapScreen> {
       for (final w in _route) w.id: w,
       if (_selected != null) _selected!.id: _selected!,
     };
-    final markerKey = (_activeWaypoints, _airportVisibility, _routeOnly, _zoom,
+    final markerKey = (_activeWaypoints, _airportVisibility, _routeOnly,
         _selected, _route.map((w) => w.id).join(','));
     if (_markerKey != markerKey) {
       _markerKey = markerKey;
-      _orderedWaypoints = [
+      _eligibleWaypoints = [
         for (final w in _activeWaypoints)
           if (!protectedWaypoints.containsKey(w.id) &&
               _airportVisibility.shows(type: w.airportType, isVor: w.isVor,
                 protected: false, routeOnly: _routeOnly)) w,
         ...protectedWaypoints.values,
       ];
-      _labelIds = visibleLabelIds(
-        _orderedWaypoints.map((w) => LabelCandidate(w.id, w.pos.latitude, w.pos.longitude,
+      _markerIndex = MarkerIndex(_eligibleWaypoints.map((w) {
+        // Favor larger paved fields at overview scales. Length is only
+        // a display ranking, never a runway suitability assessment.
+        final paved = w.airportType == AirportType.publicPaved;
+        final feet = paved ? int.tryParse((w.runway ?? '').split(' ').first.replaceAll(',', '')) : null;
+        return LabelCandidate(w.id, w.pos.latitude, w.pos.longitude,
           protected: protectedWaypoints.containsKey(w.id),
-          priority: w.isVor ? 1 : w.airportType == AirportType.publicPaved ? 2 : 0)),
-        zoom: _zoom, smart: _airportVisibility.smartLabels);
+          priority: w.isVor ? 2 : !paved ? 0 : (feet ?? 0) >= 8000 ? 3 : 1);
+      }));
+      _densityBand = null;
+    }
+    final band = _airportVisibility.smartLabels ? (_zoom * 2).floor() : -1;
+    if (_densityBand != band) {
+      final layout = _markerIndex.layout(band / 2, smart: _airportVisibility.smartLabels);
+      _orderedWaypoints = _eligibleWaypoints.where((w) => layout.symbols.contains(w.id)).toList();
+      _labelIds = layout.labels;
+      _densityBand = band;
     }
     final orderedWaypoints = _orderedWaypoints;
     final labelIds = _labelIds;
@@ -1481,6 +1496,7 @@ class _MapScreenState extends State<MapScreen> {
                 final outside = pack != null &&
                     (!pack.covers(bounds.southWest) || !pack.covers(bounds.northEast));
                 if (mounted && ((pos.zoom - _zoom).abs() >= 0.25 ||
+                    (pos.zoom * 2).floor() != (_zoom * 2).floor() ||
                     centerPack != _centerPack || extent != _chartExtent || outside != _airspaceViewportOutside ||
                     (pos.zoom >= _airspaceMinZoom) != (_zoom >= _airspaceMinZoom))) {
                   setState(() {

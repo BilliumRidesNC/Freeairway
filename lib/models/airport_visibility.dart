@@ -60,41 +60,67 @@ class LabelCandidate {
       {this.protected = false, this.priority = 0});
 }
 
-/// Greedy label spacing in Web Mercator world pixels, stable across map pans.
-/// Protected route/selected labels are never removed, even when they overlap.
-/// Other markers retain their symbols; this only suppresses overlapping text.
-Set<String> visibleLabelIds(Iterable<LabelCandidate> candidates,
-    {required double zoom, required bool smart}) {
-  if (!smart) return candidates.map((item) => item.id).toSet();
-  final ordered = candidates.toList()..sort((a, b) {
-    if (a.protected != b.protected) return a.protected ? -1 : 1;
-    final priority = b.priority.compareTo(a.priority);
-    return priority != 0 ? priority : a.id.compareTo(b.id);
-  });
-  final width = zoom < 8 ? 104.0 : 72.0;
-  final height = zoom < 8 ? 40.0 : 26.0;
-  final world = 256 * math.pow(2, zoom.clamp(0, 24)).toDouble();
-  final cells = <(int, int), List<(double, double)>>{};
-  final visible = <String>{};
-  for (final item in ordered) {
-    final latitude = item.lat.clamp(-85.05112878, 85.05112878) * math.pi / 180;
-    final x = (item.lon + 180) / 360 * world;
-    final y = (1 - math.log(math.tan(latitude) + 1 / math.cos(latitude)) / math.pi) / 2 * world;
+/// World coordinates keep density independent of pan position. Project and
+/// sort once per filter/selection change, then reuse across zoom levels.
+class MarkerIndex {
+  final List<({LabelCandidate item, double x, double y})> _points;
+
+  MarkerIndex(Iterable<LabelCandidate> candidates)
+      : _points = candidates.map((item) {
+          final lat = item.lat.clamp(-85.05112878, 85.05112878) * math.pi / 180;
+          return (
+            item: item,
+            x: (item.lon + 180) / 360,
+            y: (1 - math.log(math.tan(lat) + 1 / math.cos(lat)) / math.pi) / 2,
+          );
+        }).toList()..sort((a, b) {
+          if (a.item.protected != b.item.protected) return a.item.protected ? -1 : 1;
+          final priority = b.item.priority.compareTo(a.item.priority);
+          return priority != 0 ? priority : a.item.id.compareTo(b.item.id);
+        });
+
+  ({Set<String> symbols, Set<String> labels}) layout(double zoom, {required bool smart}) {
+    final world = 256 * math.pow(2, zoom.clamp(0, 24)).toDouble();
+    final gap = zoom < 5 ? 36.0 : zoom < 7 ? 28.0 : 18.0;
+    final icons = _Spacing(gap, gap);
+    final text = zoom < 8 ? _Spacing(104, 40) : _Spacing(72, 26);
+    final symbols = <String>{}, labels = <String>{};
+    for (final p in _points) {
+      final x = p.x * world, y = p.y * world;
+      final keep = p.item.protected;
+      if (smart && zoom < 9 && !icons.reserve(x, y, keep)) continue;
+      symbols.add(p.item.id);
+      if (!smart || text.reserve(x, y, keep)) labels.add(p.item.id);
+    }
+    return (symbols: symbols, labels: labels);
+  }
+}
+
+class _Spacing {
+  final double width, height;
+  final _cells = <(int, int), List<(double, double)>>{};
+  _Spacing(this.width, this.height);
+
+  bool reserve(double x, double y, bool keep) {
     final gx = (x / width).floor(), gy = (y / height).floor();
-    var overlaps = false;
-    for (var dx = -1; dx <= 1; dx++) {
-      for (var dy = -1; dy <= 1; dy++) {
-        final nearby = cells[(gx + dx, gy + dy)];
-        if (nearby != null && nearby.any((p) =>
-            (p.$1 - x).abs() < width && (p.$2 - y).abs() < height)) {
-          overlaps = true;
+    if (!keep) {
+      for (var dx = -1; dx <= 1; dx++) {
+        for (var dy = -1; dy <= 1; dy++) {
+          final nearby = _cells[(gx + dx, gy + dy)];
+          if (nearby == null) continue;
+          for (final p in nearby) {
+            if ((p.$1 - x).abs() < width && (p.$2 - y).abs() < height) {
+              return false;
+            }
+          }
         }
       }
     }
-    if (item.protected || !overlaps) {
-      visible.add(item.id);
-      cells.putIfAbsent((gx, gy), () => []).add((x, y));
-    }
+    _cells.putIfAbsent((gx, gy), () => []).add((x, y));
+    return true;
   }
-  return visible;
 }
+
+Set<String> visibleLabelIds(Iterable<LabelCandidate> candidates,
+    {required double zoom, required bool smart}) =>
+    MarkerIndex(candidates).layout(zoom, smart: smart).labels;
