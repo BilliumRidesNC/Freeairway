@@ -36,6 +36,8 @@ import 'widgets/map_overlays.dart';
 import 'widgets/flight_weather_page.dart';
 import 'widgets/airspace_layer_controls.dart';
 
+part 'services/saved_route.dart';
+
 void main() => runApp(const FreeAirwayApp());
 
 class FreeAirwayApp extends StatelessWidget {
@@ -161,13 +163,13 @@ class RouteSnapshot {
       };
 
   factory RouteSnapshot.fromJson(Map<String, dynamic> j) => RouteSnapshot(
-        savedAt: DateTime.tryParse(j['savedAt'] as String? ?? '')?.toUtc() ?? DateTime.now().toUtc(),
-        waypointIds: List<String>.from(j['waypointIds'] as List? ?? const []),
+        savedAt: DateTime.parse(j['savedAt'] as String).toUtc(),
+        waypointIds: List<String>.from(j['waypointIds'] as List),
         ktas: (j['ktas'] as num?)?.toDouble(),
         gph: (j['gph'] as num?)?.toDouble(),
-        totalNm: (j['totalNm'] as num?)?.toDouble() ?? 0.0,
+        totalNm: (j['totalNm'] as num).toDouble(),
         totalFuel: (j['totalFuel'] as num?)?.toDouble(),
-        wxByStation: (j['wxByStation'] as Map<String, dynamic>? ?? const {})
+        wxByStation: (j['wxByStation'] as Map<String, dynamic>)
             .map((k, v) => MapEntry(k, StationWeather.fromJson(v as Map<String, dynamic>))),
       );
 }
@@ -211,197 +213,6 @@ class RegionPack {
       );
 }
 
-// Fallback NC alpha catalog (used automatically until assets/data/manifest.json is bundled)
-const List<Waypoint> kWaypoints = [
-  // Piedmont / Triad / Triangle / Charlotte
-  Waypoint(
-    id: 'KHBI', name: 'Asheboro Regional', city: 'Asheboro, NC', isVor: false,
-    pos: LatLng(35.6545, -79.8947), runway: '5,501 ft', freq: '122.800', elev: '671 ft',
-  ),
-  Waypoint(
-    id: 'KGSO', name: 'Piedmont Triad Intl', city: 'Greensboro, NC', isVor: false,
-    pos: LatLng(36.0978, -79.9373), runway: '10,001 ft', freq: '119.100', elev: '926 ft',
-  ),
-  Waypoint(
-    id: 'KINT', name: 'Smith Reynolds', city: 'Winston-Salem, NC', isVor: false,
-    pos: LatLng(36.1337, -80.2220), runway: '6,655 ft', freq: '123.750', elev: '969 ft',
-  ),
-  Waypoint(
-    id: 'KRDU', name: 'Raleigh-Durham Intl', city: 'Raleigh, NC', isVor: false,
-    pos: LatLng(35.8776, -78.7875), runway: '10,000 ft', freq: '127.450', elev: '435 ft',
-  ),
-  Waypoint(
-    id: 'KCLT', name: 'Charlotte Douglas Intl', city: 'Charlotte, NC', isVor: false,
-    pos: LatLng(35.2140, -80.9431), runway: '10,000 ft', freq: '118.100', elev: '748 ft',
-  ),
-  Waypoint(
-    id: 'KBUY', name: 'Burlington-Alamance', city: 'Burlington, NC', isVor: false,
-    pos: LatLng(36.0485, -79.4749), runway: '6,405 ft', freq: '122.700', elev: '617 ft',
-  ),
-  Waypoint(
-    id: 'KEXX', name: 'Davidson County', city: 'Lexington, NC', isVor: false,
-    pos: LatLng(35.7811, -80.3038), runway: '5,004 ft', freq: '122.800', elev: '733 ft',
-  ),
-  Waypoint(
-    id: 'KSOP', name: 'Moore County', city: 'Pinehurst, NC', isVor: false,
-    pos: LatLng(35.2376, -79.3888), runway: '6,502 ft', freq: '123.000', elev: '461 ft',
-  ),
-  Waypoint(
-    id: 'KSCR', name: 'Siler City Municipal', city: 'Siler City, NC', isVor: false,
-    pos: LatLng(35.7042, -79.5042), runway: '5,000 ft', freq: '122.700', elev: '615 ft',
-  ),
-  Waypoint(
-    id: 'KSVH', name: 'Statesville Regional', city: 'Statesville, NC', isVor: false,
-    pos: LatLng(35.7653, -80.9539), runway: '7,006 ft', freq: '122.800', elev: '965 ft',
-  ),
-  Waypoint(
-    id: 'KJQF', name: 'Concord-Padgett Regional', city: 'Concord, NC', isVor: false,
-    pos: LatLng(35.3878, -80.7091), runway: '7,400 ft', freq: '126.250', elev: '705 ft',
-  ),
-  Waypoint(
-    id: 'KRUQ', name: 'Mid-Carolina Regional', city: 'Salisbury, NC', isVor: false,
-    pos: LatLng(35.6457, -80.4856), runway: '5,501 ft', freq: '122.800', elev: '773 ft',
-  ),
-  Waypoint(
-    id: 'KTTA', name: 'Raleigh Executive Jetport', city: 'Sanford, NC', isVor: false,
-    pos: LatLng(35.5825, -79.1035), runway: '6,500 ft', freq: '122.725', elev: '246 ft',
-  ),
-  Waypoint(
-    id: 'KJNX', name: 'Johnston Regional', city: 'Smithfield, NC', isVor: false,
-    pos: LatLng(35.5407, -78.3894), runway: '5,501 ft', freq: '122.800', elev: '167 ft',
-  ),
-
-  // Sandhills & Southern NC
-  Waypoint(
-    id: 'KFAY', name: 'Fayetteville Regional', city: 'Fayetteville, NC', isVor: false,
-    pos: LatLng(34.9912, -78.8803), runway: '7,709 ft', freq: '118.300', elev: '189 ft',
-  ),
-  Waypoint(
-    id: 'KLBT', name: 'Lumberton Municipal', city: 'Lumberton, NC', isVor: false,
-    pos: LatLng(34.6095, -79.0609), runway: '5,001 ft', freq: '122.800', elev: '126 ft',
-  ),
-  Waypoint(
-    id: 'KRCZ', name: 'Richmond County', city: 'Rockingham, NC', isVor: false,
-    pos: LatLng(34.8923, -79.7601), runway: '5,001 ft', freq: '122.700', elev: '358 ft',
-  ),
-  Waypoint(
-    id: 'KMEB', name: 'Laurinburg-Maxton', city: 'Maxton, NC', isVor: false,
-    pos: LatLng(34.7917, -79.3663), runway: '5,500 ft', freq: '122.800', elev: '218 ft',
-  ),
-
-  // Mountains & Foothills
-  Waypoint(
-    id: 'KAVL', name: 'Asheville Regional', city: 'Asheville, NC', isVor: false,
-    pos: LatLng(35.4362, -82.5418), runway: '8,001 ft', freq: '121.100', elev: '2,165 ft',
-  ),
-  Waypoint(
-    id: 'KHKY', name: 'Hickory Regional', city: 'Hickory, NC', isVor: false,
-    pos: LatLng(35.7412, -81.3896), runway: '6,600 ft', freq: '122.800', elev: '1,189 ft',
-  ),
-  Waypoint(
-    id: 'KTNB', name: 'Boone / Watauga County', city: 'Boone, NC', isVor: false,
-    pos: LatLng(36.1815, -81.5892), runway: '4,300 ft', freq: '122.700', elev: '3,182 ft',
-  ),
-  Waypoint(
-    id: 'KMRN', name: 'Foothills Regional', city: 'Morganton, NC', isVor: false,
-    pos: LatLng(35.8199, -81.6119), runway: '5,000 ft', freq: '122.800', elev: '1,270 ft',
-  ),
-  Waypoint(
-    id: 'KRHP', wxStationId: 'KRHP', name: 'Western Carolina Regional', city: 'Andrews, NC', isVor: false,
-    pos: LatLng(35.1951, -83.8644), runway: '5,500 ft', freq: '122.800', elev: '1,698 ft',
-  ),
-
-  // Coastal Plain & Outer Banks
-  Waypoint(
-    id: 'KILM', name: 'Wilmington Intl', city: 'Wilmington, NC', isVor: false,
-    pos: LatLng(34.2706, -77.9026), runway: '8,016 ft', freq: '119.900', elev: '32 ft',
-  ),
-  Waypoint(
-    id: 'KFFA', name: 'First Flight', city: 'Kill Devil Hills, NC', isVor: false,
-    pos: LatLng(36.0176, -75.6716), runway: '3,000 ft', freq: '122.800', elev: '13 ft',
-  ),
-  Waypoint(
-    id: 'KPGV', name: 'Pitt-Greenville', city: 'Greenville, NC', isVor: false,
-    pos: LatLng(35.6353, -77.3853), runway: '6,500 ft', freq: '122.950', elev: '63 ft',
-  ),
-  Waypoint(
-    id: 'KEWN', name: 'Coastal Carolina Regional', city: 'New Bern, NC', isVor: false,
-    pos: LatLng(35.0730, -77.0429), runway: '6,500 ft', freq: '125.000', elev: '19 ft',
-  ),
-  Waypoint(
-    id: 'KOAJ', name: 'Albert J Ellis', city: 'Jacksonville, NC', isVor: false,
-    pos: LatLng(34.8291, -77.6121), runway: '7,100 ft', freq: '123.700', elev: '94 ft',
-  ),
-  Waypoint(
-    id: 'KMRH', name: 'Michael J Smith Field', city: 'Beaufort, NC', isVor: false,
-    pos: LatLng(34.7337, -76.6605), runway: '5,406 ft', freq: '122.800', elev: '7 ft',
-  ),
-  Waypoint(
-    id: 'KISO', name: 'Kinston Regional Jetport', city: 'Kinston, NC', isVor: false,
-    pos: LatLng(35.3314, -77.6088), runway: '11,500 ft', freq: '122.800', elev: '94 ft',
-  ),
-  Waypoint(
-    id: 'KRWI', name: 'Rocky Mount-Wilson Regional', city: 'Rocky Mount, NC', isVor: false,
-    pos: LatLng(35.8563, -77.8919), runway: '7,100 ft', freq: '122.700', elev: '158 ft',
-  ),
-  Waypoint(
-    id: 'KMQI', name: 'Dare County Regional', city: 'Manteo, NC', isVor: false,
-    pos: LatLng(35.9193, -75.6952), runway: '4,303 ft', freq: '122.800', elev: '14 ft',
-  ),
-  Waypoint(
-    id: 'KSUT', name: 'Cape Fear Regional', city: 'Southport / Oak Island, NC', isVor: false,
-    pos: LatLng(33.9288, -78.0757), runway: '5,500 ft', freq: '122.800', elev: '25 ft',
-  ),
-  Waypoint(
-    id: 'KHNZ', name: 'Henderson-Oxford', city: 'Oxford, NC', isVor: false,
-    pos: LatLng(36.3612, -78.5294), runway: '5,000 ft', freq: '122.800', elev: '532 ft',
-  ),
-
-  // Statewide VOR / VORTACs (verify all against 28-day FAA NASR CSV import)
-  Waypoint(
-    id: 'LIB', name: 'Liberty VORTAC', city: 'Liberty, NC', isVor: true,
-    pos: LatLng(35.8117, -79.6126), freq: '113.00',
-  ),
-  Waypoint(
-    id: 'GSO', name: 'Greensboro VORTAC', city: 'Greensboro, NC', isVor: true,
-    pos: LatLng(36.0457, -79.9764), freq: '116.20',
-  ),
-  Waypoint(
-    id: 'RDU', name: 'Raleigh VORTAC', city: 'Raleigh, NC', isVor: true,
-    pos: LatLng(35.8725, -78.7833), freq: '117.20',
-  ),
-  // Fixed: Fayetteville VOR/DME frequency is 114.85 MHz (Chan 95Y)
-  Waypoint(
-    id: 'FAY', name: 'Fayetteville VOR/DME', city: 'Fayetteville, NC', isVor: true,
-    pos: LatLng(34.9855, -78.8751), freq: '114.85',
-  ),
-  Waypoint(
-    id: 'CLT', name: 'Charlotte VOR/DME', city: 'Charlotte, NC', isVor: true,
-    pos: LatLng(35.1916, -80.9557), freq: '115.00',
-  ),
-  Waypoint(
-    id: 'SUG', name: 'Sugarloaf Mountain VORTAC', city: 'Asheville / Hendersonville, NC', isVor: true,
-    pos: LatLng(35.4872, -82.2781), freq: '112.20',
-  ),
-  Waypoint(
-    id: 'ILM', name: 'Wilmington VORTAC', city: 'Wilmington, NC', isVor: true,
-    pos: LatLng(34.3507, -77.8719), freq: '117.00',
-  ),
-  Waypoint(
-    id: 'ISO', name: 'Kinston VORTAC', city: 'Kinston, NC', isVor: true,
-    pos: LatLng(35.3325, -77.6097), freq: 'N/A (verify NASR)',
-  ),
-  Waypoint(
-    id: 'TYI', name: 'Tar River VORTAC', city: 'Rocky Mount, NC', isVor: true,
-    pos: LatLng(35.9767, -77.7033), freq: '117.80',
-  ),
-  // Fixed: Cofield NC is CVI (OTT is in Maryland); verify status against NASR
-  Waypoint(
-    id: 'CVI', name: 'Cofield VORTAC', city: 'Cofield, NC', isVor: true,
-    pos: LatLng(36.3742, -76.8733), freq: 'N/A (verify NASR)',
-  ),
-];
-
 // ============================================================================
 // UI
 // ============================================================================
@@ -419,8 +230,10 @@ class _MapScreenState extends State<MapScreen> {
   final TextEditingController _searchCtrl = TextEditingController();
 
   final SharedPreferencesAsync _prefs = SharedPreferencesAsync();
-  static const _kRouteKey = 'freeairway_route_v1';
-  static const _kSnapKey = 'freeairway_snapshot_v1';
+  late final _routeStore = SavedRouteStore(
+    (k) => _prefs.getString(k), (k) => _prefs.getStringList(k),
+    (k, v) => _prefs.setString(k, v),
+  );
   static const _kKtasKey = 'freeairway_ktas_v1';
   static const _kGphKey = 'freeairway_gph_v1';
   static const _kCruiseSettingsKey = 'freeairway_cruise_settings_v2';
@@ -453,7 +266,7 @@ class _MapScreenState extends State<MapScreen> {
   List<RegionPack> _availablePacks = [];
   RegionSelection _selection = RegionSelection.restore(const [], const []);
   Future<void> _regionWrites = Future.value();
-  List<Waypoint> _activeWaypoints = List<Waypoint>.from(kWaypoints);
+  List<Waypoint> _activeWaypoints = const [];
 
   Map<String, StationWeather> _liveWx = {};
   bool _loadingWx = false;
@@ -680,13 +493,22 @@ class _MapScreenState extends State<MapScreen> {
       final packs = (decoded['packs'] as List? ?? const [])
           .map((e) => RegionPack.fromJson(e as Map<String, dynamic>))
           .toList();
+      final cycle = decoded['cycle'] as String?;
+      final index = Map<String, String>.from(decoded['stateById'] as Map);
+      final states = packs.map((p) => p.state).toSet();
+      if (databaseCurrency(cycle, DateTime.now()) == DatabaseCurrency.unknown ||
+          packs.isEmpty || states.length != packs.length || index.isEmpty ||
+          packs.any((p) => p.count <= 0 || p.file != 'packs/${p.state}.json') ||
+          index.length != packs.fold<int>(0, (n, p) => n + p.count) ||
+          !states.containsAll(index.values)) {
+        throw const FormatException('Invalid waypoint manifest');
+      }
       final savedStates = await _prefs.getStringList(_kEnabledStatesKey);
-
       if (!mounted) return;
       setState(() {
-        _nasrCycle = decoded['cycle'] as String?;
+        _nasrCycle = cycle;
         _availablePacks = packs;
-        _stateById = Map<String, String>.from(decoded['stateById'] as Map? ?? const {});
+        _stateById = index;
         _selection = RegionSelection.restore(packs.map((p) => p.state), savedStates ?? const []);
       });
       await _reloadActivePacks();
@@ -694,7 +516,7 @@ class _MapScreenState extends State<MapScreen> {
       if (mounted) {
         setState(() {
           _databaseLoading = false;
-          _databaseLoadIssue = 'FAA manifest unavailable — alpha fallback';
+          _databaseLoadIssue = 'Waypoint catalog unavailable • Restart with a valid database';
         });
       }
     }
@@ -711,7 +533,8 @@ class _MapScreenState extends State<MapScreen> {
         .map((e) => Waypoint.fromJson(e as Map<String, dynamic>)).toList();
     final ids = items.map((w) => w.id).toSet();
     if (items.length != pack.count || ids.length != items.length ||
-        items.any((w) => w.id.trim().isEmpty || !w.pos.latitude.isFinite ||
+        items.any((w) => w.id.trim().isEmpty || _stateById[w.id] != pack.state ||
+            !w.pos.latitude.isFinite ||
             !w.pos.longitude.isFinite || w.pos.latitude.abs() > 90 ||
             w.pos.longitude.abs() > 180)) {
       throw const FormatException('Regional pack data mismatch');
@@ -745,9 +568,9 @@ class _MapScreenState extends State<MapScreen> {
     if (!mounted || generation != _packLoadGeneration) return;
     setState(() {
       _databaseLoading = false;
-      _activeWaypoints = loaded.isEmpty ? List<Waypoint>.from(kWaypoints) : loaded;
+      _activeWaypoints = loaded;
       _databaseLoadIssue = loaded.isEmpty
-          ? 'FAA packs unavailable — alpha fallback'
+          ? 'FAA packs unavailable • No discovery data'
           : failures.isNotEmpty ? 'FAA packs unavailable: ${failures.join(", ")}' : null;
     });
     if (refreshWx) {
@@ -775,27 +598,7 @@ class _MapScreenState extends State<MapScreen> {
     unawaited(_reloadActivePacks(refreshWx: true));
   }
 
-  /// The enabled region filter is for discovery, not route restoration.
-  Future<List<Waypoint>> _restoreCatalog(List<String> routeIds) async {
-    if (_availablePacks.isEmpty) return kWaypoints;
-    final catalog = <Waypoint>[];
-    final wanted = routeIds.toSet();
-    final states = wanted.map((id) => _stateById[id]).toSet();
-    for (final pack in _availablePacks) {
-      if (_stateById.isNotEmpty && !states.contains(pack.state)) continue;
-      try {
-        catalog.addAll((await _readRegionPack(pack)).where((w) => wanted.contains(w.id)));
-      } catch (_) {
-        // A waypoint from an unreadable pack must fail restoration rather
-        // than be silently replaced with legacy fallback coordinates.
-      }
-    }
-    return catalog;
-  }
-
   Future<void> _loadPersistedState() async {
-    final routeIds = await _prefs.getStringList(_kRouteKey);
-    final snapRaw = await _prefs.getString(_kSnapKey);
     final ktas = await _prefs.getDouble(_kKtasKey);
     final gph = await _prefs.getDouble(_kGphKey);
     double? loadedTas = ktas != null && ktas.isFinite && ktas > 0 ? ktas : _ktas;
@@ -827,12 +630,17 @@ class _MapScreenState extends State<MapScreen> {
 
     List<Waypoint> restored = [];
     String? restoreError;
-    if (routeIds != null && routeIds.isNotEmpty) {
-      try {
-        restored = restoreRoute(routeIds, await _restoreCatalog(routeIds));
-      } on FormatException catch (e) {
-        restoreError = e.message;
-      }
+    RouteSnapshot? snapshot;
+    bool migrate = false;
+    try {
+      final saved = await _routeStore.load((ids) =>
+          loadRoutePoints(ids, _availablePacks, _stateById, _readRegionPack));
+      restored = saved.points;
+      snapshot = saved.snapshot;
+      migrate = saved.migrate;
+    } catch (error) {
+      restoreError = error is FormatException && error.source == null
+          ? error.message : 'Could not verify saved data or the required waypoint packs.';
     }
     if (!mounted) return;
     setState(() {
@@ -841,20 +649,13 @@ class _MapScreenState extends State<MapScreen> {
       _route
         ..clear()
         ..addAll(restored);
-      if (snapRaw != null) {
-        try {
-          _snapshot = RouteSnapshot.fromJson(
-            jsonDecode(snapRaw) as Map<String, dynamic>,
-          );
-        } catch (_) {
-          _snapshot = null;
-        }
-      }
+      _snapshot = snapshot;
       _ktas = loadedTas;
       _gph = loadedGph;
       _aircraftBook = aircraftBook;
       _aircraftLoadFailed = aircraftLoadFailed;
     });
+    if (migrate) await _persistState();
   }
 
   void _setAirportVisibility(AirportVisibility value) {
@@ -870,33 +671,29 @@ class _MapScreenState extends State<MapScreen> {
     });
   }
 
-  Future<void> _persistState() {
+  Future<bool> _persistState() {
     // Capture values before queuing I/O. Rapid edits cannot overwrite a newer
     // route with an earlier one, and a failed restore never overwrites storage.
-    final routeIds = _route.map((w) => w.id).toList();
+    final points = List<Waypoint>.of(_route);
     final snapshot = _snapshot;
     final ktas = _ktas;
     final gph = _gph;
-    final canSaveRoute = _routeRestoreError == null;
-    _saveQueue = _saveQueue.then((_) async {
+    final canSaveRoute = _routeRestoreError == null && _routeStore.unlocked;
+    final result = _saveQueue.then((_) async {
       try {
-        if (canSaveRoute) {
-          await _prefs.setStringList(_kRouteKey, routeIds);
-          if (snapshot != null) {
-            await _prefs.setString(_kSnapKey, jsonEncode(snapshot.toJson()));
-          } else {
-            await _prefs.remove(_kSnapKey);
-          }
-        }
+        if (canSaveRoute) await _routeStore.save(points, snapshot);
         await _prefs.setString(_kCruiseSettingsKey, jsonEncode({'ktas': ktas, 'gph': gph}));
         if (ktas != null) await _prefs.setDouble(_kKtasKey, ktas);
         if (gph != null) await _prefs.setDouble(_kGphKey, gph);
         if (mounted && _saveFailed) setState(() => _saveFailed = false);
+        return canSaveRoute;
       } catch (_) {
         if (mounted) setState(() => _saveFailed = true);
+        return false;
       }
     });
-    return _saveQueue;
+    _saveQueue = result.then<void>((_) {});
+    return result;
   }
 
   bool _canEditRoute() {
@@ -922,13 +719,20 @@ class _MapScreenState extends State<MapScreen> {
       ),
     );
     if (confirmed != true || !mounted) return;
+    try {
+      await _saveQueue;
+      await _routeStore.discard();
+    } catch (_) {
+      if (mounted) setState(() => _routeRestoreError = 'Discard failed. Saved route still protected.');
+      return;
+    }
+    if (!mounted) return;
     setState(() {
       _routeRestoreError = null;
       _route.clear();
       _snapshot = null;
       _highlightedLegIndex = null;
     });
-    await _persistState();
   }
 
   void _addWaypointSafely(Waypoint w, {bool showSnack = false}) {
@@ -970,7 +774,7 @@ class _MapScreenState extends State<MapScreen> {
     return _liveWx[w.weatherId] ?? StationWeather(stationId: w.weatherId);
   }
 
-  void _saveSnapshot(double totalNm, double? totalFuel) {
+  Future<void> _saveSnapshot(double totalNm, double? totalFuel) async {
     final wxMap = <String, StationWeather>{};
     for (final w in _route.where((w) => !w.isVor)) {
       wxMap[w.weatherId] = _weatherFor(w);
@@ -986,7 +790,9 @@ class _MapScreenState extends State<MapScreen> {
         wxByStation: wxMap,
       );
     });
-    _persistState();
+    final pending = _snapshot;
+    final wrote = await _persistState();
+    if (!mounted || !wrote || !identical(_snapshot, pending)) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text('Snapshot saved at ${_snapshot!.savedTimeLabel}'),
