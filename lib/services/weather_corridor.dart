@@ -19,7 +19,7 @@ class _Leg {
       y = _y(a.latitude), dy = _y(b.latitude) - _y(a.latitude);
 
   bool near(LatLng p, double width) {
-    final pad = width / earthRadiusNm / _rad;
+    final pad = width / earthRadiusNm / _rad + 1e-10;
     if (p.latitude < math.min(a.latitude,b.latitude) - pad ||
         p.latitude > math.max(a.latitude,b.latitude) + pad) return false;
     final center = a.longitude + dx / 2;
@@ -34,7 +34,7 @@ class _Leg {
     final offset = _wrap(p.longitude - center);
     var lo = dx == 0 ? 0.0 : math.max(0.0, .5 + offset/dx - lonPad/dx.abs());
     var hi = dx == 0 ? 1.0 : math.min(1.0, .5 + offset/dx + lonPad/dx.abs());
-    for (var i=0; i<36; i++) {
+    for (var i=0; i<52; i++) {
       final x = (hi-lo)/3;
       final left = distance(lo+x), right = distance(hi-x);
       if (math.min(left, right) <= width) return true;

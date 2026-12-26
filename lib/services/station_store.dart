@@ -41,6 +41,7 @@ class StationStore extends ChangeNotifier {
     final last = _checked[id];
     if (last == null || last.isAfter(now)) return true;
     final current = _reports[id]?.freshnessAt(now) == WxFreshness.current;
+    if (!failed(id) && !_reports.containsKey(id)) return now.difference(last) >= const Duration(minutes: 10);
     return now.difference(last) >= Duration(minutes: current ? 10 : 1);
   }
 
