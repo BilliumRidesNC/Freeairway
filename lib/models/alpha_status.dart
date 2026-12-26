@@ -68,7 +68,7 @@ class AlphaStatus {
     'Airports & navaids':nasr, 'Regional airspace':airspace, 'VFR sectionals':charts,
   };
   String get report => [
-    'FreeAirway 2.23D • Android ground test • build $build • $revision',
+    'FreeAirway 2.23E • Android ground test • build $build • $revision',
     'Device clock ${utcLabel(now)}',
     for (final e in windows.entries)
       '${e.key} • ${e.value.at(now).label} • ${e.value.dates(now)}',

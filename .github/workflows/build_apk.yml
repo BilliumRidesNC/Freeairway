@@ -1,7 +1,7 @@
 name: FreeAirway verified Android ground-test APK
 on:
   push:
-    branches: [main, 'phase2/223d-data-privacy']
+    branches: [main, 'phase2/223e-alpha-regression']
   workflow_dispatch:
 permissions:
   contents: read
@@ -60,7 +60,12 @@ jobs:
         with:
           channel: stable
       - run: flutter pub get
-      - run: flutter test
+      - name: Run complete generated-data regression suite
+        run: |
+          set -euo pipefail
+          python -m unittest discover -s test -p 'test_alpha_gate.py' -v
+          flutter test --no-pub --machine > results.jsonl || { tail -100 results.jsonl; exit 1; }
+          python scripts/check_test_run.py results.jsonl
       - run: flutter analyze --no-fatal-infos
       - name: Initialize Android project
         run: |
@@ -85,16 +90,19 @@ jobs:
         run: |
           set -euo pipefail
           apk=build/app/outputs/flutter-apk/app-debug.apk
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$signer" verify --print-certs "$apk" | tee signer.txt
+          grep -Fx 'Signer #1 certificate SHA-256 digest: 5296f69473905649a50e83d2d533b7ccd3c870472fde984b727fe57389bc1b1a' signer.txt
           python scripts/verify_alpha_apk.py "$apk" --compare | tee checked.json
           {
             echo "Ground testing only • build $BUILD_NUMBER • $GITHUB_SHA"
             cat checked.json
           } >> "$GITHUB_STEP_SUMMARY"
-          cp "$apk" "FreeAirway-223D-$BUILD_NUMBER.apk"
+          cp "$apk" "FreeAirway-223E-$BUILD_NUMBER.apk"
       - uses: actions/upload-artifact@v4
         with:
-          name: FreeAirway-223D-${{ env.BUILD_NUMBER }}-${{ github.sha }}
-          path: FreeAirway-223D-*.apk
+          name: FreeAirway-223E-${{ env.BUILD_NUMBER }}-${{ github.sha }}
+          path: FreeAirway-223E-*.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
