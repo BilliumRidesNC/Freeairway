@@ -17,11 +17,53 @@ Future<MetarRefreshResult> refreshMetars({
   required Map<String, StationWeather> previous,
   required Future<http.Response> Function(Uri) request,
   int batchSize = 50,
+  Future<void> Function(Duration)? wait,
   Duration timeout = const Duration(seconds: 10),
 }) async {
   if (batchSize <= 0) throw ArgumentError.value(batchSize);
   final ids = stationIds.toSet().toList();
   final updated = Map<String, StationWeather>.from(previous);
+  // Bound extra time during an outage even with nationwide coverage.
+  var retriesLeft = 2;
+  var throttled = false;
+  Future<http.Response> fetch(Uri url) async {
+    if (throttled) throw StateError('METAR service throttled');
+    for (var attempt = 0; ; attempt++) {
+      try {
+        final response = await request(url).timeout(timeout);
+        final code = response.statusCode;
+        if (!const {408, 429, 500, 502, 503, 504}.contains(code)) {
+          return response;
+        }
+        final hint = response.headers['retry-after'];
+        if (hint != null) {
+          final seconds = int.tryParse(hint);
+          // Defer long or date-based instructions to a later refresh.
+          if (seconds == null || seconds < 0 || seconds > 5 ||
+              retriesLeft == 0 || attempt > 0) {
+            throttled = true;
+            return response;
+          }
+          retriesLeft--;
+          final delay = Duration(seconds: seconds == 0 ? 1 : seconds);
+          await (wait?.call(delay) ?? Future<void>.delayed(delay));
+          continue;
+        }
+        if (attempt > 0 || retriesLeft == 0) {
+          if (code == 429) throttled = true;
+          return response;
+        }
+      } on TimeoutException {
+        if (attempt > 0 || retriesLeft == 0) rethrow;
+      } on http.ClientException {
+        if (attempt > 0 || retriesLeft == 0) rethrow;
+      }
+      final delay = Duration(seconds: 3 - retriesLeft);
+      retriesLeft--;
+      await (wait?.call(delay) ?? Future<void>.delayed(delay));
+    }
+  }
+
   var failed = 0;
   var total = 0;
   for (var i = 0; i < ids.length; i += batchSize) {
@@ -30,7 +72,7 @@ Future<MetarRefreshResult> refreshMetars({
     final url = Uri.https('aviationweather.gov', '/api/data/metar',
         {'ids': batch.join(','), 'format': 'json'});
     try {
-      final response = await request(url).timeout(timeout);
+      final response = await fetch(url);
       if (response.statusCode != 200 && response.statusCode != 204) {
         throw StateError('HTTP ${response.statusCode}');
       }
