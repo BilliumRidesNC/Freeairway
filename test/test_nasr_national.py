@@ -16,7 +16,7 @@ class NationalTest(unittest.TestCase):
         self.packs = []
         for state in STATES:
             code = SAMPLES.get(state, "TEST" + state)
-            rows = [{"id": code, "isVor": False}, {"id": "NAV" + state, "isVor": True}]
+            rows = [{"id": code, "isVor": False, "lat": 44, "lon": -121}, {"id": "NAV" + state, "isVor": True}]
             self.packs.append(dict(state=state, file=state, count=2, airports=1, navaids=1))
             (self.root / state).write_text(json.dumps(dict(state=state, cycle="test", count=2, waypoints=rows)))
         self.save()
@@ -27,6 +27,9 @@ class NationalTest(unittest.TestCase):
     def test_index(self):
         index_catalog(self.root, self.lock)
         index = json.loads(self.manifest.read_text())["stateById"]
+        wx = json.loads(self.manifest.read_text())["weatherStations"]
+        self.assertEqual(wx["PHNL"], [44, -121])
+        self.assertNotIn("NAVAK", wx)
         self.assertEqual(len(index), 102)
         self.assertEqual(index["PHNL"], "HI")
         self.assertEqual(index["NAVAK"], "AK")

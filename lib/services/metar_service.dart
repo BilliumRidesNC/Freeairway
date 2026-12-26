@@ -16,6 +16,7 @@ Future<MetarRefreshResult> refreshMetars({
   required Iterable<String> stationIds,
   required Map<String, StationWeather> previous,
   required Future<http.Response> Function(Uri) request,
+  void Function(Set<String>, Map<String, StationWeather>, bool)? onBatch,
   int batchSize = 50,
   Future<void> Function(Duration)? wait,
   Duration timeout = const Duration(seconds: 10),
@@ -69,6 +70,7 @@ Future<MetarRefreshResult> refreshMetars({
   for (var i = 0; i < ids.length; i += batchSize) {
     total++;
     final batch = ids.skip(i).take(batchSize).toSet();
+    var batchFailed = false;
     final url = Uri.https('aviationweather.gov', '/api/data/metar',
         {'ids': batch.join(','), 'format': 'json'});
     try {
@@ -99,12 +101,14 @@ Future<MetarRefreshResult> refreshMetars({
       }
       updated.addAll(parsed);
     } catch (_) {
+      batchFailed = true;
       failed++;
       for (final id in batch) {
         final cached = updated[id];
         if (cached != null) updated[id] = cached.asCached();
       }
     }
+    onBatch?.call(batch, updated, batchFailed);
   }
   return MetarRefreshResult(updated, failed, total);
 }
