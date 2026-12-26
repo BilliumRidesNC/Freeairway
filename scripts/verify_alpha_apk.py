@@ -1,0 +1,77 @@
+"""Fail the Android build on missing, altered or internally inconsistent assets."""
+import gzip
+import hashlib
+import json
+from pathlib import Path
+import sys
+import zipfile
+
+
+def require(ok, what):
+    if not ok:
+        raise ValueError(what)
+
+
+def verify(apk, root=None):
+    prefix = 'assets/flutter_assets/assets/'
+    names = apk.namelist()
+    require(len(names) == len(set(names)), 'Duplicate APK paths')
+    files = set(names)
+
+    def read(path):
+        name = prefix + path
+        require(name in files, 'Missing ' + path)
+        data = apk.read(name)
+        if root is not None:
+            require(data == (root / path).read_bytes(), 'Packaging mismatch ' + path)
+        return data
+
+    def doc(path):
+        return json.loads(read(path))
+
+    chart = doc('charts/manifest.json')
+    require(chart.get('available') is True, 'Core chart unavailable')
+    tiles = chart['tiles']
+    require(len(tiles) == len(set(tiles)) and
+            {t.split('/')[3] for t in tiles} == set('7 8 9 10 11 12'.split()), 'Core zooms')
+    for tile in tiles:
+        require(tile.startswith('assets/charts/tiles/') and '..' not in tile and
+                read(tile[7:]).startswith(b'\x89PNG\r\n\x1a\n'), 'Invalid tile ' + tile)
+    east = doc('charts/nc-east.json')
+    regions = doc('charts/regions.json')
+    for index in (east, regions):
+        for key in ('effective', 'expires'):
+            require(chart[key] == index[key], 'Chart cycle mismatch')
+    require(east['tiles'] and len({r['id'] for r in regions['regions'] if r['tiles']}) == 14,
+            'Regional indexes incomplete')
+    air = json.loads(gzip.decompress(read('data/airspace_preview.json.gz')))
+    require(air['available'] and len(air['features']) == sum(air['classCounts'].values()) > 0,
+            'Airspace incomplete')
+    catalog = doc('data/manifest.json')
+    require(len(catalog['packs']) == len({p['state'] for p in catalog['packs']}) == 51,
+            'Expected all 51 packs')
+    ids = {}
+    for p in catalog['packs']:
+        pack = doc('data/' + p['file'])
+        require(pack['cycle'] == catalog['cycle'] and pack['state'] == p['state']
+                and len(pack['waypoints']) == p['count'] == pack['count'] > 0, p['file'])
+        for row in pack['waypoints']:
+            require(row['id'] not in ids, 'Duplicate waypoint')
+            ids[row['id']] = p['state']
+    require(ids == catalog['stateById'], 'Waypoint index mismatch')
+    registry = doc('data/aircraft_registry_manifest.json')
+    require(len(registry['shards']) == 9, 'Registry incomplete')
+    for name, shard in registry['shards'].items():
+        require(hashlib.sha256(read('data/' + name)).hexdigest() == shard['sha256'], name)
+    return dict(waypoints=len(ids), cycle=catalog['cycle'], chartTiles=len(tiles),
+                chartExpires=chart['expires'], airspaceFeatures=len(air['features']),
+                airspaceExpires=air['expires'], registryDate=registry['sourceDate'])
+
+
+if __name__ == '__main__':
+    path = Path(sys.argv[1])
+    with zipfile.ZipFile(path) as apk:
+        report = verify(apk, Path('assets') if '--compare' in sys.argv else None)
+    with path.open('rb') as stream:
+        report['sha256'] = hashlib.file_digest(stream, 'sha256').hexdigest()
+    print(json.dumps(report, indent=2))
