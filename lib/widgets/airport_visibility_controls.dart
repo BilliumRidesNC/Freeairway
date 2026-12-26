@@ -39,8 +39,8 @@ class _AirportVisibilityControlsState extends State<AirportVisibilityControls> {
           },
         ),
       SwitchListTile(
-        dense: true, title: const Text('Smart label density'),
-        subtitle: const Text('Spread labels as you zoom; symbols stay visible'),
+        dense: true, title: const Text('Smart marker density'),
+        subtitle: const Text('Zoom in for more airports and navaids. Route and selected markers always stay visible.'),
         value: _value.smartLabels,
         onChanged: (value) => _set(AirportVisibility(_value.types, smartLabels: value)),
       ),
