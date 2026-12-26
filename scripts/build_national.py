@@ -1,5 +1,6 @@
 """Build the offline US waypoint catalog from the same locked NASR cycle as the regional preview."""
 import hashlib
+import re
 import json
 from pathlib import Path
 import subprocess
@@ -21,6 +22,7 @@ def index_catalog(output, lock):
     if manifest["cycle"] != lock["cycle"] or [p["state"] for p in packs] != STATES:
         raise ValueError("Expected all 50 states and DC for the pinned cycle")
     index = {}
+    stations = {}
     for pack in packs:
         state = pack["state"]
         doc = json.loads((output / pack["file"]).read_text())
@@ -39,12 +41,16 @@ def index_catalog(output, lock):
             if not code or code in index or code != code.strip().upper():
                 raise ValueError(f"Invalid or ambiguous identifier {code}")
             index[code] = state
+            station = r.get("wxStationId") or code
+            if not r["isVor"] and re.fullmatch("[A-Z]{4}", station):
+                stations.setdefault(station, [r["lat"], r["lon"]])
         if state in SAMPLES and not any(r["id"] == SAMPLES[state] and not r["isVor"] for r in rows):
             raise ValueError(f"Missing reference airport in {state}")
     nav = sum(p["navaids"] for p in packs)
     if not nav or nav <= sum(p["navaids"] for p in lock["counts"].values()):
         raise ValueError("No expansion of VOR coverage")
     manifest["stateById"] = index
+    manifest["weatherStations"] = stations
     path.write_text(json.dumps(manifest, separators=(",", ":")))
     print(f"NATIONAL: {len(packs)} packs, {len(index)-nav} airport facilities, {nav} VOR-family navaids")
 

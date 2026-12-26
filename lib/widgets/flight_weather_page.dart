@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 import '../models/station_weather.dart';
-import '../services/metar_service.dart';
+import '../services/station_store.dart';
 import '../services/flight_weather_service.dart';
 
 class WeatherWaypoint {
@@ -17,16 +17,21 @@ class WeatherWaypoint {
 class FlightWeatherPage extends StatefulWidget {
   final List<WeatherWaypoint> waypoints;
   final bool demo;
+  final StationStore? store;
+  final List<String> corridor;
   final Map<String, StationWeather> initial;
   final Future<bool> Function(Uri)? openExternal;
   const FlightWeatherPage({super.key, required this.waypoints,
-    required this.demo, required this.initial, this.openExternal});
+    required this.demo, required this.initial, this.store, this.corridor = const [], this.openExternal});
   @override
   State<FlightWeatherPage> createState() => _FlightWeatherPageState();
 }
 
 class _FlightWeatherPageState extends State<FlightWeatherPage> {
-  late Map<String, StationWeather> _metars;
+  late final StationStore _store;
+  StationWeather? _report(String? id) => id == null ? null :
+      widget.demo ? widget.initial[id] : _store[id];
+  void _changed() { if (mounted) setState(() {}); }
   Map<String, TerminalForecast> _tafs = {};
   bool _busy = false, _queried = false;
   String? _error, _gfaError;
@@ -34,18 +39,22 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
   late final Timer _timer;
   Set<String> get _eligible => widget.waypoints
       .map((w) => w.station).whereType<String>().where(isWeatherStation).toSet();
+  Set<String> get _observations => {..._eligible, ...widget.corridor};
   Set<String> get _requested => _eligible.take(30).toSet();
 
   @override
   void initState() {
     super.initState();
-    _metars = Map.of(widget.initial);
+    _store = widget.store ?? StationStore(_request);
+    _store.addListener(_changed);
     _timer = Timer.periodic(const Duration(seconds: 5), (_) {
       if (mounted) setState(() {});
     });
   }
   @override
   void dispose() {
+    _store.removeListener(_changed);
+    if (widget.store == null) _store.dispose();
     _timer.cancel();
     super.dispose();
   }
@@ -56,24 +65,22 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
       http.get(uri, headers: {'User-Agent': 'FreeAirway/0.5-alpha'});
 
   Future<void> _refresh() async {
-    if (_busy || widget.demo || _requested.isEmpty || _cooldown(_lastRequest)) return;
+    if (_busy || widget.demo || _observations.isEmpty || _cooldown(_lastRequest)) return;
     setState(() {
       _busy = true;
       _lastRequest = DateTime.now();
       _error = null;
     });
     try {
-      final metars = await refreshMetars(stationIds: _requested,
-          previous: _metars, request: _request);
+      final errors = await _store.refresh(_observations, force:true);
       final tafs = await fetchTafs(_requested, _tafs, _request);
       if (!mounted) return;
       setState(() {
-        _metars = metars.reports;
         _tafs = tafs.reports;
         _queried = true;
-        if (metars.failedBatches > 0 || tafs.failed) {
+        if (errors > 0 || tafs.failed) {
           _error = 'Refresh incomplete: '
-              '${metars.failedBatches > 0 ? "METAR request failed. " : ""}'
+              '${errors > 0 ? "METAR request failed. " : ""}'
               '${tafs.failed ? "TAF request failed. " : ""}'
               'Retained reports are marked cached; verify independently.';
         }
@@ -112,13 +119,37 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
     return '${taf.cached ? "CACHED • " : ""}$label';
   }
 
+  Widget _nearby() {
+    final route = _eligible;
+    final nearby = widget.corridor.where((id) => !route.contains(id)).toList();
+    if (nearby.isEmpty) return const SizedBox.shrink();
+    final current = nearby.where((id) => _store[id]?.freshness == WxFreshness.current).length;
+    return ExpansionTile(
+      title: const Text('Within 25 NM of route'),
+      subtitle: Text('$current / ${nearby.length} additional stations current'),
+      children: [
+        const Text('Both sides of mapped legs, including hidden states. Refresh includes these METARs. Station proximity does not establish airport suitability.'),
+        for (final id in nearby) _corridorRow(id),
+      ],
+    );
+  }
+
+  Widget _corridorRow(String id) {
+    final wx = _store[id];
+    final label = wx == null ? _store.missing(id) :
+        wx.freshness == WxFreshness.current ? wx.fltCat ?? 'CURRENT' :
+        wx.freshness.name.toUpperCase();
+    return ListTile(title: Text('$id • $label'),
+        subtitle: wx == null ? null : Text('${_time(wx.obsTime)}  ${wx.rawOb ?? ""}'));
+  }
+
   Widget _raw(String value) => SelectableText(value,
       style: const TextStyle(fontFamily: 'monospace', fontSize: 12));
 
   Widget _station(WeatherWaypoint w, DateTime now) {
     final id = w.station;
     final supported = id != null && isWeatherStation(id);
-    final metar = _metars[id];
+    final metar = _report(id);
     final taf = _tafs[id];
     final status = metar?.freshnessAt(now) ?? WxFreshness.unavailable;
     return Card(child: Padding(padding: const EdgeInsets.all(12), child: Column(
@@ -129,14 +160,14 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
           const Text('No eligible ICAO weather station associated; not queried.')
         else ...[
           Text('Weather station: $id'),
-          if (!_requested.contains(id)) const Text('Not included in 30-station refresh limit.'),
+          if (!_requested.contains(id)) const Text('TAF outside the 30-station limit.'),
           const SizedBox(height: 8),
           Text('METAR • ${status.name.toUpperCase()}'
               '${status == WxFreshness.current && metar?.fltCat != null ? " • ${metar!.fltCat}" : ""}'),
           if (metar != null && metar.rawOb != null) ...[
             Text('Observed: ${_time(metar.obsTime)}'),
             _raw(metar.rawOb!),
-          ] else const Text('Observation unavailable.'),
+          ] else Text(_store.missing(id)),
           const Divider(),
           const Text('TAF • Terminal forecast'),
           if (taf != null) ...[
@@ -155,7 +186,7 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
   Widget build(BuildContext context) {
     final now = DateTime.now().toUtc();
     final current = _eligible.where((id) =>
-        _metars[id]?.freshnessAt(now) == WxFreshness.current).length;
+        _report(id)?.freshnessAt(now) == WxFreshness.current).length;
     return Scaffold(
       appBar: AppBar(title: const Text('Flight weather')),
       body: SafeArea(top: false, child: ListView(padding: const EdgeInsets.all(12), children: [
@@ -165,13 +196,14 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
         if (widget.demo) const Text('DEMO MODE — live forecasts disabled. Turn off demo mode to retrieve official reports.',
             style: TextStyle(color: Colors.amberAccent)),
         Text('Current METARs: $current / ${_eligible.length} unique eligible stations.'),
-        if (_eligible.length > 30) const Text('Refresh limited to first 30 unique stations. Remaining stations are not refreshed.'),
+        if (_eligible.length > 30) const Text('TAFs limited to the first 30 route stations. METARs include all eligible stations.'),
         OutlinedButton.icon(
-          onPressed: _busy || widget.demo || _requested.isEmpty || _cooldown(_lastRequest) ? null : _refresh,
+          onPressed: _busy || widget.demo || _observations.isEmpty || _cooldown(_lastRequest) ? null : _refresh,
           icon: const Icon(Icons.refresh),
           label: Text(_busy ? 'Retrieving…' : _cooldown(_lastRequest) ? 'Refresh (wait 60 sec)' : 'Refresh METARs & TAFs'),
         ),
         if (_error != null) Text(_error!, style: const TextStyle(color: Colors.amberAccent)),
+        if (widget.corridor.isNotEmpty && !widget.demo) _nearby(),
         for (final waypoint in widget.waypoints) ...[
           _station(waypoint, now),
           if (!widget.demo && waypoint.lat != null && waypoint.lon != null)

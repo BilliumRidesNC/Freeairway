@@ -31,7 +31,9 @@ import 'models/wind_navigation.dart';
 import 'models/aircraft_fuel.dart';
 import 'widgets/aircraft_fuel_widgets.dart';
 import 'models/station_weather.dart';
-import 'services/metar_service.dart';
+import 'services/station_store.dart';
+import 'services/weather_corridor.dart';
+import 'services/flight_weather_service.dart' show isWeatherStation;
 import 'widgets/map_overlays.dart';
 import 'widgets/flight_weather_page.dart';
 import 'widgets/airspace_layer_controls.dart';
@@ -260,7 +262,13 @@ class _MapScreenState extends State<MapScreen> {
   bool _databaseLoading = true;
   int _packLoadGeneration = 0;
   Timer? _statusTimer;
-  bool _pendingWxRefresh = false;
+  Timer? _weatherTimer;
+  Timer? _panTimer;
+  List<StationPoint> _nationalWx = const [];
+  List<StationPoint> _localWx = const [];
+  List<LatLng> _wxPath = const [];
+  List<String> _corridor = const [];
+  List<String> _wxTargets = const [];
   Map<String, String> _stateById = const {};
   int _searchGeneration = 0;
   List<RegionPack> _availablePacks = [];
@@ -268,11 +276,14 @@ class _MapScreenState extends State<MapScreen> {
   Future<void> _regionWrites = Future.value();
   List<Waypoint> _activeWaypoints = const [];
 
-  Map<String, StationWeather> _liveWx = {};
-  bool _loadingWx = false;
+  final _liveWx = StationStore((url) =>
+      http.get(url, headers: {'User-Agent': 'FreeAirway/0.5-alpha'}));
   bool _demoMode = false;
   bool _routeOnly = false;
-  String? _lastWxError;
+  String? get _lastWxError {
+    final count = _wxTargets.where(_liveWx.failed).length;
+    return count == 0 ? null : '$count station requests failed';
+  }
 
   // Reuse the filtered list and label layout across weather and UI updates.
   Object? _markerKey;
@@ -385,7 +396,12 @@ class _MapScreenState extends State<MapScreen> {
   int _reviewGeneration = 0;
 
   final List<Waypoint> _route = [];
-  Waypoint? _selected;
+  Waypoint? _selectionPoint;
+  Waypoint? get _selected => _selectionPoint;
+  set _selected(Waypoint? value) {
+    _selectionPoint = value;
+    _scheduleWeather();
+  }
   int? _highlightedLegIndex;
   RouteSnapshot? _snapshot;
 
@@ -398,9 +414,11 @@ class _MapScreenState extends State<MapScreen> {
   void initState() {
     super.initState();
     _updates.addListener(_cycleChanged);
+    _liveWx.addListener(_weatherChanged);
     unawaited(_watchMapNetwork());
     _statusTimer = Timer.periodic(const Duration(minutes: 1), (_) {
       _checkCycle();
+      if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) _scheduleWeather();
       if (mounted) setState(() {});
     });
     _initApp();
@@ -480,6 +498,9 @@ class _MapScreenState extends State<MapScreen> {
     _errorReset?.cancel();
     _verifying.dispose();
     _updates.removeListener(_cycleChanged);
+    _weatherTimer?.cancel();
+    _panTimer?.cancel();
+    _liveWx.dispose();
     _statusTimer?.cancel();
     _reviewTimer?.cancel();
     _searchCtrl.dispose();
@@ -503,6 +524,14 @@ class _MapScreenState extends State<MapScreen> {
           !states.containsAll(index.values)) {
         throw const FormatException('Invalid waypoint manifest');
       }
+      final stations = <StationPoint>[];
+      final wxIndex = decoded['weatherStations'] as Map<String,dynamic>?;
+      for (final e in wxIndex?.entries ?? const <MapEntry<String,dynamic>>[]) {
+        final coords = e.value as List;
+        stations.add((id:e.key, pos:LatLng((coords[0] as num).toDouble(),
+            (coords[1] as num).toDouble())));
+      }
+      _nationalWx = stations;
       final savedStates = await _prefs.getStringList(_kEnabledStatesKey);
       if (!mounted) return;
       setState(() {
@@ -569,17 +598,15 @@ class _MapScreenState extends State<MapScreen> {
     setState(() {
       _databaseLoading = false;
       _activeWaypoints = loaded;
+      if (_nationalWx.isEmpty) _wxPath = const [];
+      _localWx = [for (final w in loaded)
+        if (!w.isVor && isWeatherStation(w.weatherId))
+          (id:w.weatherId, pos:w.pos)];
       _databaseLoadIssue = loaded.isEmpty
           ? 'FAA packs unavailable • No discovery data'
           : failures.isNotEmpty ? 'FAA packs unavailable: ${failures.join(", ")}' : null;
     });
-    if (refreshWx) {
-      if (_loadingWx) {
-        _pendingWxRefresh = true;
-      } else {
-        _fetchLiveMetars();
-      }
-    }
+    if (refreshWx) _scheduleWeather();
   }
 
   void _applyRegions(RegionSelection next) {
@@ -675,6 +702,7 @@ class _MapScreenState extends State<MapScreen> {
     // Capture values before queuing I/O. Rapid edits cannot overwrite a newer
     // route with an earlier one, and a failed restore never overwrites storage.
     final points = List<Waypoint>.of(_route);
+    if (!listEquals(_wxPath, points.map((w) => w.pos).toList())) _scheduleWeather();
     final snapshot = _snapshot;
     final ktas = _ktas;
     final gph = _gph;
@@ -893,74 +921,50 @@ class _MapScreenState extends State<MapScreen> {
     return diffs;
   }
 
-  Future<void> _fetchLiveMetars() async {
-    if (!mounted || _loadingWx) return;
+  void _weatherChanged() {
+    if (mounted) setState(() {});
+  }
 
-    // Only query 4-letter ICAO station IDs (skips VORs & private strips like 7NC9/45NR)
-    final icaoPattern = RegExp(r'^[A-Z]{4}$');
-    final orderedIds = <String>{};
+  void _scheduleWeather() {
+    _weatherTimer?.cancel();
+    if (!_initializing && !_demoMode && mounted) {
+      _weatherTimer = Timer(const Duration(milliseconds: 350), () => _fetchLiveMetars());
+    }
+  }
 
-    // Prioritize selected airport and active route waypoints first
-    if (_selected != null && !_selected!.isVor) {
-      final id = _selected!.weatherId.toUpperCase();
-      if (icaoPattern.hasMatch(id)) orderedIds.add(id);
+  List<String> _routeCorridor() {
+    final path = _route.map((w) => w.pos).toList();
+    if (!listEquals(_wxPath, path)) {
+      _wxPath = path;
+      _corridor = corridorStations(path, _nationalWx.isEmpty ? _localWx : _nationalWx);
     }
-    for (final w in _route.where((w) => !w.isVor)) {
-      final id = w.weatherId.toUpperCase();
-      if (icaoPattern.hasMatch(id)) orderedIds.add(id);
-    }
-    // Keep bulk weather bounded even with the entire country enabled.
-    // Route and selected stations above never count against the local allowance.
-    final localLimit = orderedIds.length + 300;
-    final nearby = _activeWaypoints.where((w) => !w.isVor && icaoPattern.hasMatch(w.weatherId.toUpperCase()));
-    Iterable<Waypoint> stations = nearby;
-    final limitWeather = _selection.enabled.length > 5;
-    if (limitWeather) {
-      final center = _mapReady ? _mapCtrl.camera.center : const LatLng(35.65, -79.4);
-      final ranked = nearby.map((w) => (distNm(center, w.pos), w)).toList()
-        ..sort((a, b) => a.$1.compareTo(b.$1));
-      stations = ranked.map((entry) => entry.$2);
-    }
-    for (final w in stations) {
-      if (limitWeather && orderedIds.length >= localLimit) break;
-      final id = w.weatherId.toUpperCase();
-      if (icaoPattern.hasMatch(id)) orderedIds.add(id);
-    }
+    return _corridor;
+  }
 
-    if (orderedIds.isEmpty) return;
-
-    setState(() {
-      _loadingWx = true;
-      _lastWxError = null;
-    });
-
-    try {
-      final result = await refreshMetars(
-        stationIds: orderedIds,
-        previous: _liveWx,
-        request: (url) => http.get(url, headers: {'User-Agent': 'FreeAirway/0.5-alpha'}),
-      );
-      if (mounted) {
-        setState(() {
-          _liveWx = result.reports;
-          _lastWxError = result.failedBatches == 0 ? null
-              : '${result.failedBatches}/${result.totalBatches} batches failed';
-        });
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _loadingWx = false);
-        if (_pendingWxRefresh) {
-          _pendingWxRefresh = false;
-          _fetchLiveMetars();
-        }
-      }
-    }
+  Future<void> _fetchLiveMetars({bool force=false}) async {
+    if (!mounted || _initializing || _demoMode) return;
+    final camera = _mapReady ? _mapCtrl.camera : null;
+    final bounds = camera?.visibleBounds;
+    final selected = _selected;
+    _wxTargets = weatherTargets(
+      route: _route.where((w) => !w.isVor).map((w) => w.weatherId),
+      selected: selected == null || selected.isVor ? null : selected.weatherId,
+      corridor: _routeCorridor(),
+      local: _localWx,
+      center: camera?.center ?? const LatLng(35.65, -79.4),
+      visible: (point) => bounds?.contains(point) ?? false,
+    );
+    await _liveWx.refresh(_wxTargets, force:force);
+    if (mounted) setState(() {});
   }
 
   Color _catColor(Waypoint w, StationWeather wx) {
     if (w.isVor) return const Color(0xFF00E5FF);
-    if (wx.freshness == WxFreshness.unavailable) return Colors.grey;
+    if (wx.freshness == WxFreshness.unavailable) {
+      if (_liveWx.failed(w.weatherId)) return Colors.amberAccent;
+      if (_liveWx.pending(w.weatherId)) return Colors.white;
+      return _liveWx.attempted(w.weatherId) ? Colors.grey : Colors.blueGrey;
+    }
     if (wx.freshness == WxFreshness.demo) return Colors.cyanAccent;
     if (wx.freshness == WxFreshness.stale || wx.freshness == WxFreshness.cached) {
       return Colors.amberAccent;
@@ -1293,6 +1297,8 @@ class _MapScreenState extends State<MapScreen> {
                 }
               },
               onPositionChanged: (pos, _) {
+                _panTimer?.cancel();
+                _panTimer = Timer(const Duration(milliseconds: 900), () => _fetchLiveMetars());
                 final bounds = pos.visibleBounds;
                 final promptActive = _offlineNetwork || _tileFailure || _basemap == 'sectional';
                 final centerPack = !promptActive ? null : _containsPoint(ChartPack.bounds, pos.center)
@@ -1430,7 +1436,8 @@ class _MapScreenState extends State<MapScreen> {
                               width: w.isVor ? 14 : 12,
                               height: w.isVor ? 14 : 12,
                               decoration: BoxDecoration(
-                                color: c.withOpacity(0.32),
+                                color: !w.isVor && wx.freshness == WxFreshness.unavailable &&
+                                    !_liveWx.attempted(w.weatherId) ? Colors.transparent : c.withOpacity(0.32),
                                 border: Border.all(
                                   color: isStale ? Colors.amberAccent : c,
                                   width: isStale ? 3.0 : 2.5,
@@ -1534,8 +1541,8 @@ class _MapScreenState extends State<MapScreen> {
                 _floatingControl(
                   icon: Icons.refresh,
                   tooltip: 'Refresh Live Weather',
-                  loading: _loadingWx,
-                  onPressed: _fetchLiveMetars,
+                  loading: _liveWx.busy,
+                  onPressed: () => _fetchLiveMetars(force:true),
                 ),
                 _floatingControl(
                   icon: Icons.my_location,
@@ -1658,9 +1665,14 @@ class _MapScreenState extends State<MapScreen> {
   Widget _catPill(Waypoint w) {
     final wx = _weatherFor(w);
     final c = _catColor(w, wx);
+    final id = w.weatherId;
+    final missing = _liveWx.pending(id) ? 'WX…'
+        : _liveWx.failed(id) ? 'FAILED'
+        : _liveWx.attempted(id) ? 'NO OBS'
+        : isWeatherStation(id) ? 'NOT YET' : 'N/A';
     final label = w.isVor ? 'VOR'
         : wx.freshness == WxFreshness.current ? (wx.fltCat ?? 'N/A')
-        : wx.freshness == WxFreshness.unavailable ? 'N/A'
+        : wx.freshness == WxFreshness.unavailable ? missing
         : _freshnessText(wx.freshness);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
@@ -1811,7 +1823,7 @@ class _MapScreenState extends State<MapScreen> {
     );
   }
 
-  void _openFlightWeather(List<Waypoint> waypoints) {
+  void _openFlightWeather(List<Waypoint> waypoints, {bool route = false}) {
     final stations = [
       for (final w in waypoints)
         WeatherWaypoint(w.id, w.isVor ? null : w.weatherId.toUpperCase(), lat: w.pos.latitude, lon: w.pos.longitude),
@@ -1822,7 +1834,8 @@ class _MapScreenState extends State<MapScreen> {
     };
     Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => FlightWeatherPage(
-        waypoints: stations, demo: _demoMode, initial: initial),
+        waypoints: stations, demo: _demoMode, initial: initial,
+        store: _liveWx, corridor: route && !_demoMode ? _routeCorridor() : const []),
     ));
   }
 
@@ -1862,7 +1875,7 @@ class _MapScreenState extends State<MapScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         OutlinedButton.icon(
-          onPressed: () => _openFlightWeather(List.of(_route)),
+          onPressed: () => _openFlightWeather(List.of(_route), route:true),
           icon: const Icon(Icons.cloud_outlined),
           label: const Text('Route weather'),
         ),
@@ -2500,9 +2513,7 @@ class _MapScreenState extends State<MapScreen> {
             )
           else
             Text(
-              _lastWxError != null
-                  ? 'Weather unavailable ($_lastWxError)'
-                  : 'No METAR report available for ${w.weatherId}.',
+              '${_liveWx.missing(w.weatherId)} • ${w.weatherId}',
               style: const TextStyle(color: Colors.white54, fontSize: 12),
             ),
           const SizedBox(height: 8),
@@ -2738,12 +2749,16 @@ class _MapScreenState extends State<MapScreen> {
                   subtitle: const Text('Show clearly labeled sample METARs when offline'),
                   value: _demoMode,
                   onChanged: (v) {
+                    _liveWx.pause(v);
                     setState(() => _demoMode = v);
+                    if (!v) _scheduleWeather();
                     Navigator.pop(context);
                   },
                 ),
                 const Divider(),
                 Text(_databaseStatus, style: const TextStyle(color: Colors.amberAccent)),
+                const Text('Weather • Hollow gray: not yet retrieved or no eligible station. Filled gray: no usable report. Amber: cached, stale or failed. Route weather includes METAR stations within 25 NM of mapped legs, including hidden states.',
+                    style: TextStyle(fontSize: 12, color: Colors.white70)),
                 const Text('Airport regions affect airport/navaid discovery; airspace uses its separate regional envelope. DC accompanies VA. B/C/D only; Class E, special-use and Washington SFRA/FRZ not represented. Verify official FAA data before flight.',
                     style: TextStyle(fontSize: 11, color: Colors.white70)),
                 if (_availablePacks.isNotEmpty) ...[

@@ -2,6 +2,7 @@
 import gzip
 import hashlib
 import json
+import re
 from pathlib import Path
 import sys
 import zipfile
@@ -51,6 +52,7 @@ def verify(apk, root=None):
     require(len(catalog['packs']) == len({p['state'] for p in catalog['packs']}) == 51,
             'Expected all 51 packs')
     ids = {}
+    stations = {}
     for p in catalog['packs']:
         pack = doc('data/' + p['file'])
         require(pack['cycle'] == catalog['cycle'] and pack['state'] == p['state']
@@ -58,12 +60,17 @@ def verify(apk, root=None):
         for row in pack['waypoints']:
             require(row['id'] not in ids, 'Duplicate waypoint')
             ids[row['id']] = p['state']
+            station = row.get('wxStationId') or row['id']
+            if not row['isVor'] and re.fullmatch(r'[A-Z]{4}', station):
+                stations.setdefault(station, [row['lat'], row['lon']])
+    require(stations == catalog.get('weatherStations') and {'KBDN','KRDM'} <= stations.keys(),
+            'Weather index mismatch')
     require(ids == catalog['stateById'], 'Waypoint index mismatch')
     registry = doc('data/aircraft_registry_manifest.json')
     require(len(registry['shards']) == 9, 'Registry incomplete')
     for name, shard in registry['shards'].items():
         require(hashlib.sha256(read('data/' + name)).hexdigest() == shard['sha256'], name)
-    return dict(waypoints=len(ids), cycle=catalog['cycle'], chartTiles=len(tiles),
+    return dict(weatherStations=len(stations), waypoints=len(ids), cycle=catalog['cycle'], chartTiles=len(tiles),
                 chartExpires=chart['expires'], airspaceFeatures=len(air['features']),
                 airspaceExpires=air['expires'], registryDate=registry['sourceDate'])
 
