@@ -1,5 +1,6 @@
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'widgets/chart_prompt.dart';
+import 'widgets/network_basemap.dart';
 import 'services/cycle_updates.dart';
 import 'services/region_chart.dart';
 import 'services/east_pack.dart';
@@ -1516,15 +1517,16 @@ class _MapScreenState extends State<MapScreen> {
                   tileProvider: ChartTileProvider(_chartPack!,
                     folder: _extended ? _east!.live.path : null,
                     extra: _extended ? _east!.index : null),
+                  keepBuffer: 1,
                   minNativeZoom: 7,
                   maxNativeZoom: 12,
                 )
               else
-                TileLayer(
+                NetworkBasemap(
                   key: ValueKey(_basemap),
-                  urlTemplate: _tileUrl,
-                  errorTileCallback: (_, __, ___) => _tileFailed(generation),
-                  userAgentPackageName: 'com.billium.freeairway',
+                  url: _tileUrl,
+                  satellite: _basemap == 'sat',
+                  onFailure: () => _tileFailed(generation),
                 ),
               if (_basemap == 'sectional' && _chartPack != null)
                 for (final p in _offline.where((p) => p.id != 'NC-East'))
@@ -1534,6 +1536,7 @@ class _MapScreenState extends State<MapScreen> {
                     urlTemplate: 'offline/${p.id}/{z}/{x}/{y}.png',
                     tileProvider: ChartTileProvider(_chartPack!, folder: p.store.live.path,
                       extra: p.store.index, overlay: true),
+                    keepBuffer: 1,
                     minNativeZoom: 7, maxNativeZoom: 12,
                   ),
               if (_showAirspace && _airspacePack != null && _zoom >= _airspaceMinZoom)
