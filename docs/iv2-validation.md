@@ -8,11 +8,11 @@ Baseline 011a49e. PR #39 adds independent reference cases. IV-2 stays open until
 | 02 Changing course with wind | B, PR #41 | Compare integrated time and fuel against independent long-leg references. Refuse infeasible sections. Verify the course model agrees with route depiction or disclose the difference. |
 | 03 Aircraft and performance restore | C, single-record persistence | Interrupt saves in both orders and restart. Verify profile, explicit overrides and computed margins cannot silently mix revisions. |
 | 04 NAVLOG field synchronization | C, revision-keyed input fields | Test real tab lifecycle, rapid profile selection, edits and applying defaults. Compare displayed inputs with computed totals. Record a negative reproduction if appropriate. |
-| 05 Co-located fixes | D | Test adjacent equal IDs, distinct IDs at identical coordinates, reorder and all-zero routes. Apply one explicit policy to calm and still-air totals. |
+| 05 Co-located fixes | D, zero movement | Test adjacent equal IDs, distinct IDs at identical coordinates, reorder and all-zero routes. Apply one explicit policy to calm and still-air totals. |
 | 06 Unconfirmed defaults | C, explicit legacy review / blank first launch | Exercise first launch, migration, corrupt preferences and deliberate overrides. Identify example inputs or suppress unconfirmed estimates. |
-| 07 Fuel roundoff | E | Check decimal equality at 16.2 gallons and actual 0.001 gallon deficits without masking genuine shortfalls. |
-| 08 Display precision | E | Exercise positive sub-minute, sub-tenth gallon and sub-tenth knot values using widget tests. Preserve unrounded totals. |
-| 09 Singularities and numeric extremes | A and E | Check date line, poles, near antipodes and input underflow. Still require an explicit operating range for implausibly large finite speeds and rates and tests of entry fields. |
+| 07 Fuel roundoff | E, relative machine-noise comparison | Check decimal equality at 16.2 gallons and actual 0.001 gallon deficits without masking genuine shortfalls. |
+| 08 Display precision | E, nonzero subdisplay labels | Exercise positive sub-minute, sub-tenth gallon and sub-tenth knot values using widget tests. Preserve unrounded totals. |
+| 09 Singularities and numeric extremes | A and E, explicit technical envelope | Check date line, poles, near antipodes and input underflow. Still require an explicit operating range for implausibly large finite speeds and rates and tests of entry fields. |
 
 ## Final review
 
@@ -42,3 +42,25 @@ directions, simulated write failure and restart, ordered rapid writes, explicit
 override restoration, corrupt records, and retained/recreated input widgets.
 The mock storage exercises record/queue semantics; physical Android process
 termination and actual tab lifecycle remain device verification items.
+
+## IV-2D/E closure candidate
+
+Co-located positions, including equivalent dateline longitudes, contribute zero
+time and fuel with no heading. A route containing only zero-distance legs has no
+route ETE or cruise fuel. A missing or unsolvable moving leg still invalidates
+the wind total. Displayed positive time under a minute, cruise fuel under a tenth
+gallon and groundspeed under a tenth knot are labeled without implying zero.
+
+Fuel comparisons normalize only an eight-epsilon relative noise band. Even at the
+existing 1e9 US gal model cap the band is under 0.000002 gal; regression checks
+preserve a genuine 0.001 gal deficit. Intermediate values are not display-rounded.
+
+Technical numeric input envelope (not aircraft limits): 0.01–2000 KTAS,
+0.01–10000 US gal/h and 0–500 kt manual wind. Reject nonfinite and underflowed
+nonzero text; clearly label supported ranges at entry. Pre-existing profiles
+outside the envelope must be rejected without overwriting stored data.
+
+Native regression `test/iv2de_boundaries_test.dart` covers co-located and reordered
+legs, all-zero totals, independent Decimal equality, real deficit/capacity warnings,
+subdisplay widget formatting and parser/model boundaries. Device-level UI and
+full packaged-candidate checks are still required.
