@@ -1283,7 +1283,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     for (int i = 0; i < _route.length - 1; i++) {
       totalNm += distNm(_route[i].pos, _route[i + 1].pos);
     }
-    final estimate = _route.length >= 2 && _routeRestoreError == null
+    final estimate = _route.length >= 2 && _routeRestoreError == null && totalNm > 0
         ? estimateStillAir(totalNm, _ktas, _gph) : null;
     final totalHours = estimate?.hours;
     final totalFuel = estimate?.cruiseFuelGal;
@@ -1767,7 +1767,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                   Expanded(child: RouteSummaryMetrics(
                     distance: !totalNm.isFinite || _routeRestoreError != null || _route.length < 2 ? '—' : '${totalNm.toStringAsFixed(1)} NM',
                     ete: totalHours != null ? formatEte(totalHours) : '—',
-                    fuel: totalFuel != null ? '${totalFuel.toStringAsFixed(1)} gal' : '—',
+                    fuel: totalFuel != null ? formatCruiseFuel(totalFuel) : '—',
                   )),
                   if (diffs.isNotEmpty)
                     Container(
@@ -2138,7 +2138,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       ]),
       const SizedBox(height: 5),
       Text(empty ? 'Not entered — wind estimates unavailable.'
-          : wind == null ? 'Enter direction 0–360° true and nonnegative speed; explicit 0 kt permits blank direction.'
+          : wind == null ? 'Enter direction 0–360° true and speed 0–500 kt; explicit 0 kt permits blank direction.'
           : 'Manual wind applied to every leg. Session only.',
           style: TextStyle(fontSize: 10.5, color: wind == null ? Colors.amberAccent : Colors.white70)),
       const SizedBox(height: 6),
@@ -2159,7 +2159,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         const SizedBox(height: 6),
         Wrap(spacing: 14, runSpacing: 5, children: [
           _stat('ROUTE ETE WIND', totals.hours == null ? '—' : formatEte(totals.hours!)),
-          _stat('ROUTE FUEL WIND', totals.cruiseFuelGal == null ? '—' : '${totals.cruiseFuelGal!.toStringAsFixed(1)} gal'),
+          _stat('ROUTE FUEL WIND', totals.cruiseFuelGal == null ? '—' : formatCruiseFuel(totals.cruiseFuelGal!)),
         ]),
         if (totals.hours == null || totals.cruiseFuelGal == null)
           const Text('A complete route total requires a valid estimate on every leg. No partial total or still-air substitution.',
@@ -2170,6 +2170,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
   Widget _buildWindLeg(WindLegEstimate leg) {
     final triangle = leg.triangle;
+    if (leg.coLocated) {
+      return const Text('Co-located fixes: zero movement; no wind heading or groundspeed.',
+        style: TextStyle(fontSize: 10.5, color: Colors.white70));
+    }
     if (triangle == null) {
       return const Text('Wind estimate unavailable. Check airspeed and whether the full leg has a valid course and forward speed.',
           style: TextStyle(fontSize: 10.5, color: Colors.amberAccent));
@@ -2183,9 +2187,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       Wrap(spacing: 14, runSpacing: 5, children: [
         _stat('INIT WCA', correction),
         _stat('INIT TRUE HDG', '${(triangle.trueHeading.round()%360).toString().padLeft(3,"0")}°T'),
-        _stat('INIT GS', '${triangle.groundSpeedKt.toStringAsFixed(1)} kt'),
+        _stat('INIT GS', formatGroundSpeed(triangle.groundSpeedKt)),
         _stat('ETE WIND', leg.hours == null ? '—' : formatEte(leg.hours!)),
-        _stat('FUEL WIND', leg.cruiseFuelGal == null ? '—' : '${leg.cruiseFuelGal!.toStringAsFixed(1)} gal'),
+        _stat('FUEL WIND', leg.cruiseFuelGal == null ? '—' : formatCruiseFuel(leg.cruiseFuelGal!)),
       ]),
     ]);
   }
@@ -2383,7 +2387,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
               ? 'Review the imported inputs above or apply profile defaults in FUEL.'
               : valid
               ? 'Initial true course (°T), spherical distance. Still-air estimates and saved comparisons exclude wind, magnetic correction, taxi, climb and reserves. Tap a leg to highlight.'
-              : 'Enter valid finite numbers > 0 for KTAS and GPH to calculate ETE/fuel.',
+              : 'Enter supported finite KTAS and GPH values to calculate ETE/fuel.',
           style: TextStyle(
             fontSize: 10.5,
             color: valid ? Colors.white60 : Colors.amberAccent,
@@ -2467,12 +2471,15 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                           _stat('INIT COURSE', tc == null ? '—' : '${tc.toString().padLeft(3, '0')}°T'),
                           _stat('DIST', !d.isFinite ? '—' : '${d.toStringAsFixed(1)} NM'),
                           _stat('ETE STILL', h == null ? '—' : formatEte(h)),
-                          _stat('FUEL STILL', f == null ? '—' : '${f.toStringAsFixed(1)} gal'),
+                          _stat('FUEL STILL', f == null ? '—' : formatCruiseFuel(f)),
                         ],
                       ),
                       if (!d.isFinite)
                         const Text('Invalid waypoint coordinates. Leg and route totals unavailable.',
                             style: TextStyle(color: Colors.amberAccent, fontSize: 10.5))
+                      else if (d == 0)
+                        const Text('Co-located fixes contribute zero distance, time and fuel; no course.',
+                            style: TextStyle(color: Colors.white70, fontSize: 10.5))
                       else if (valid && estimate == null)
                         const Text('Estimate unavailable: check performance inputs.',
                             style: TextStyle(color: Colors.amberAccent, fontSize: 10.5)),
