@@ -9,11 +9,20 @@ class ManualWind {
   final double fromTrue, speedKt;
   const ManualWind._(this.fromTrue, this.speedKt);
 
+  // An underflowed nonzero mantissa is not an explicit zero.
+  static double? _number(String input) {
+    final value = double.tryParse(input.trim());
+    if (value == 0 && RegExp(r'[1-9]').hasMatch(input.split(RegExp('[eE]')).first)) {
+      return null;
+    }
+    return value;
+  }
+
   static ManualWind? parse(String direction, String speed) {
-    final kt = double.tryParse(speed.trim());
+    final kt = _number(speed);
     if (kt == null || !kt.isFinite || kt < 0) return null;
     if (kt == 0 && direction.trim().isEmpty) return const ManualWind._(0, 0);
-    final from = double.tryParse(direction.trim());
+    final from = _number(direction);
     if (from == null || !from.isFinite || from < 0 || from > 360) return null;
     return ManualWind._(from % 360, kt);
   }
