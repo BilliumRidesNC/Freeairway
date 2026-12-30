@@ -18,11 +18,9 @@ class CruiseInputs extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      if (planning.needsReview)
-        const Text('Imported cruise settings are unverified and may belong to another aircraft. '
-          'Check both inputs, then confirm them or apply aircraft defaults. Estimates are withheld.',
-          style: TextStyle(fontSize: 11, color: Colors.amberAccent))
-      else if (planning.book.active == null)
+      // Keep the ancestors and position of both editors stable. Inserting a
+      // warning above this unkeyed row can replace the active text input.
+      if (planning.book.active == null)
         const Text('Custom cruise assumptions • enter aircraft-specific values.',
             style: TextStyle(fontSize: 11, color: Colors.white70)),
       const Text('Technical input range: 0.01–2000 KTAS / 0.01–10000 GPH; not aircraft limits.',
@@ -44,12 +42,17 @@ class CruiseInputs extends StatelessWidget {
           onChanged: (v) => onRateChanged(parsePlanningNumber(v)),
         )),
       ]),
-      if (planning.needsReview)
+      if (planning.needsReview) ...[
+        const SizedBox(height: 6),
+        const Text('Unconfirmed cruise inputs. Check KTAS and GPH for this aircraft. '
+          'Estimates are withheld until you confirm both values or apply profile defaults.',
+          style: TextStyle(fontSize: 11, color: Colors.amberAccent)),
         OutlinedButton(
           onPressed: enabled && validCruiseTas(planning.ktas) && validCruiseRate(planning.gph)
               ? onConfirm : null,
           child: const Text('Confirm both cruise inputs'),
         ),
+      ],
     ],
   );
 }

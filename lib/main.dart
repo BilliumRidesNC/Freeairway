@@ -29,6 +29,7 @@ import 'models/chart_pack.dart';
 import 'models/airspace_pack.dart';
 import 'models/route_airspace.dart';
 import 'models/navigation.dart';
+import 'models/route_inputs.dart';
 import 'models/wind_navigation.dart';
 import 'models/aircraft_fuel.dart';
 import 'models/aircraft_planning.dart';
@@ -252,9 +253,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   AircraftBook get _aircraftBook => _planning.book;
   bool _aircraftLoadFailed = true, _aircraftSaveFailed = false;
   int _cruiseRevision = 0, _planningSaveRevision = 0;
-  String _departureFuel = ''; // Session only; never assume full tanks.
-  int _departureRevision = 0;
-  bool _fuelUsesWind = false; // Session only, explicit choice.
+  final _trip = RouteInputs();
   static const _kEnabledStatesKey = 'freeairway_enabled_states_v1';
   static const _kAirportVisibilityKey = 'freeairway_airport_visibility_v1';
   AirportVisibility _airportVisibility = AirportVisibility.defaults();
@@ -417,8 +416,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
   double? get _ktas => _planning.effectiveKtas;
   double? get _gph => _planning.effectiveGph;
-  String _windDirection = '', _windSpeed = '', _windSourceNote = '';
-  DateTime? _windEditedUtc; // Entry time, never a weather validity timestamp.
 
   @override
   void initState() {
@@ -805,6 +802,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     setState(() {
       _routeRestoreError = null;
       _route.clear();
+      _trip.resetTrip();
       _snapshot = null;
       _highlightedLegIndex = null;
     });
@@ -823,7 +821,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           message: 'Added ${w.id} to route',
           onUndo: () {
             if (insertIndex < _route.length && _route[insertIndex].id == w.id) {
-              setState(() => _route.removeAt(insertIndex));
+              setState(() {
+                _route.removeAt(insertIndex);
+                if (_route.isEmpty) _trip.resetTrip();
+              });
               _persistState();
             }
           },
@@ -904,8 +905,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       diffs.add(DiffItem(
         title: 'Aircraft inputs changed',
         detail:
-            '${snap.ktas?.toStringAsFixed(0) ?? '—'} KTAS / ${snap.gph?.toStringAsFixed(1) ?? '—'} GPH  ⇒  '
-            '${_ktas?.toStringAsFixed(0) ?? '—'} KTAS / ${_gph?.toStringAsFixed(1) ?? '—'} GPH',
+            '${snap.ktas?.toString() ?? '—'} KTAS / ${snap.gph?.toString() ?? '—'} GPH  ⇒  '
+            '${_ktas?.toString() ?? '—'} KTAS / ${_gph?.toString() ?? '—'} GPH',
         isWarning: false,
       ));
     }
@@ -916,7 +917,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       if (delta.abs() >= 0.2) {
         diffs.add(DiffItem(
           title: 'Fuel estimate changed',
-          detail: '${snap.totalFuel!.toStringAsFixed(1)} gal → ${totalFuel.toStringAsFixed(1)} gal',
+          detail: '${formatCruiseFuel(snap.totalFuel!)} → ${formatCruiseFuel(totalFuel)}',
           isWarning: delta > 0,
         ));
       }
@@ -1100,6 +1101,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _route
         ..clear()
         ..addAll(matches);
+      _trip.resetTrip();
       _highlightedLegIndex = null;
       _activeTab = _SheetTab.route;
     });
@@ -1122,6 +1124,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final removed = _route[index];
     setState(() {
       _route.removeAt(index);
+      if (_route.isEmpty) _trip.resetTrip();
       _highlightedLegIndex = null;
     });
     _persistState();
@@ -1765,7 +1768,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
               child: Row(
                 children: [
                   Expanded(child: RouteSummaryMetrics(
-                    distance: !totalNm.isFinite || _routeRestoreError != null || _route.length < 2 ? '—' : '${totalNm.toStringAsFixed(1)} NM',
+                    distance: !totalNm.isFinite || _routeRestoreError != null || _route.length < 2 ? '—' : formatDistanceNm(totalNm),
                     ete: totalHours != null ? formatEte(totalHours) : '—',
                     fuel: totalFuel != null ? formatCruiseFuel(totalFuel) : '—',
                   )),
@@ -2014,6 +2017,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
               onPressed: () {
                 setState(() {
                   _route.clear();
+                  _trip.resetTrip();
                   _highlightedLegIndex = null;
                   _snapshot = null;
                 });
@@ -2105,34 +2109,34 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   }
 
   Widget _buildWindInputs(ManualWind? wind, WindRouteTotals totals) {
-    final edited = _windEditedUtc;
-    final empty = _windDirection.trim().isEmpty && _windSpeed.trim().isEmpty;
+    final edited = _trip.editedUtc;
+    final empty = _trip.direction.trim().isEmpty && _trip.speed.trim().isEmpty;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       const Text('MANUAL CRUISE WIND • GROUND TEST',
           style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white70)),
       const SizedBox(height: 6),
       Row(children: [
         Expanded(child: TextFormField(
-          key: const ValueKey('wind-direction'),
-          initialValue: _windDirection,
+          key: ValueKey('wind-direction-${_trip.windRevision}'),
+          initialValue: _trip.direction,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
           decoration: const InputDecoration(labelText: 'Wind FROM (°T)', isDense: true,
               border: OutlineInputBorder()),
           onChanged: (value) => setState(() {
-            _windDirection = value;
-            _windEditedUtc = DateTime.now().toUtc();
+            _trip.direction = value;
+            _trip.editedUtc = DateTime.now().toUtc();
           }),
         )),
         const SizedBox(width: 10),
         Expanded(child: TextFormField(
-          key: const ValueKey('wind-speed'),
-          initialValue: _windSpeed,
+          key: ValueKey('wind-speed-${_trip.windRevision}'),
+          initialValue: _trip.speed,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
           decoration: const InputDecoration(labelText: 'Wind speed (kt)', isDense: true,
               border: OutlineInputBorder()),
           onChanged: (value) => setState(() {
-            _windSpeed = value;
-            _windEditedUtc = DateTime.now().toUtc();
+            _trip.speed = value;
+            _trip.editedUtc = DateTime.now().toUtc();
           }),
         )),
       ]),
@@ -2143,11 +2147,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           style: TextStyle(fontSize: 10.5, color: wind == null ? Colors.amberAccent : Colors.white70)),
       const SizedBox(height: 6),
       TextFormField(
-        key: const ValueKey('wind-source-note'),
-        initialValue: _windSourceNote,
+        key: ValueKey('wind-source-note-${_trip.windRevision}'),
+        initialValue: _trip.source,
         decoration: const InputDecoration(labelText: 'Wind source / valid time (optional)',
             isDense: true, border: OutlineInputBorder()),
-        onChanged: (value) => setState(() => _windSourceNote = value),
+        onChanged: (value) => setState(() => _trip.source = value),
       ),
       const SizedBox(height: 4),
       Text('Source: manual, unverified • Weather currency unknown'
@@ -2209,8 +2213,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     setState(() {
       _planning = _planning.useBook(book);
       _cruiseRevision++;
-      _departureFuel = '';
-      _departureRevision++;
+      _trip.clearDeparture();
     });
     _saveAircraftBook();
   }
@@ -2245,16 +2248,16 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final aircraft = _aircraftBook.active;
     final routeValid = _route.length >= 2 && _routeRestoreError == null && totalNm > 0;
     final still = routeValid ? estimateStillAir(totalNm, _ktas, _gph) : null;
-    final wind = ManualWind.parse(_windDirection, _windSpeed);
-    final windTotal = routeValid && _fuelUsesWind && wind != null ? sumWindLegs([
+    final wind = ManualWind.parse(_trip.direction, _trip.speed);
+    final windTotal = routeValid && _trip.useWind && wind != null ? sumWindLegs([
       for (var i=1; i<_route.length; i++)
         estimateWindLeg(_route[i-1].pos, _route[i].pos, _ktas, _gph, wind),
     ]) : null;
-    final departure = parseFuelNumber(_departureFuel);
-    final departureInvalid = _departureFuel.trim().isNotEmpty &&
+    final departure = parseFuelNumber(_trip.departure);
+    final departureInvalid = _trip.departure.trim().isNotEmpty &&
       (departure == null || (aircraft != null && departure > aircraft.usableGal));
     final plan = estimateFuelPlan(profile: aircraft,
-      cruiseFuelGal: _fuelUsesWind ? windTotal?.cruiseFuelGal : still?.cruiseFuelGal,
+      cruiseFuelGal: _trip.useWind ? windTotal?.cruiseFuelGal : still?.cruiseFuelGal,
       cruiseGph: _gph, departureGal: departureInvalid ? null : departure);
     final overridden = aircraft != null && _planning.origin != CruiseOrigin.profileDefaults;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -2298,32 +2301,32 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         Text('User-entered, unverified • ${aircraft.source.isEmpty ? "Source not recorded" : aircraft.source}',
           style: const TextStyle(fontSize: 11, color: Colors.amberAccent)),
         Text('Route cruise: ${_ktas?.toString() ?? "—"} KTAS / ${_gph?.toString() ?? "—"} US gal/hr'
-          '${_planning.needsReview ? " • Review required" : overridden ? " • Navlog override" : " • Profile defaults"}',
+          '${_planning.needsReview ? " • Confirm inputs in NAVLOG" : overridden ? " • Navlog override" : " • Profile defaults"}',
           style: const TextStyle(fontSize: 12)),
         Text('Usable capacity: ${aircraft.usableGal} US gal • Reserve target: ${aircraft.reserveMinutes} min',
           style: const TextStyle(fontSize: 11, color: Colors.white70)),
         const Divider(),
         const Text('CRUISE BASIS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
         DropdownButton<bool>(
-          isExpanded: true, value: _fuelUsesWind,
+          isExpanded: true, value: _trip.useWind,
           items: const [
             DropdownMenuItem(value: false, child: Text('Still air — wind excluded')),
             DropdownMenuItem(value: true, child: Text('Manual wind — unverified')),
           ],
-          onChanged: (value) { if (value != null) setState(() => _fuelUsesWind = value); },
+          onChanged: (value) { if (value != null) setState(() => _trip.useWind = value); },
         ),
-        if (_fuelUsesWind)
+        if (_trip.useWind)
           Text(wind == null ? 'Enter valid manual wind in NAVLOG. No still-air fallback.'
             : 'Manual FROM ${wind.fromTrue.toStringAsFixed(0)}°T at ${wind.speedKt} kt • Great-circle estimate • Currency unverified',
             style: const TextStyle(fontSize: 11, color: Colors.amberAccent)),
         TextFormField(
-          key: ValueKey('departure-fuel-$_departureRevision'), initialValue: _departureFuel,
+          key: ValueKey('departure-fuel-${_trip.departureRevision}'), initialValue: _trip.departure,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
           decoration: InputDecoration(labelText: 'Usable fuel before taxi (US gal)',
             helperText: 'Session only • never assumed full',
             errorText: departureInvalid ? 'Enter 0 to profile usable capacity' : null,
             border: const OutlineInputBorder(), isDense: true),
-          onChanged: (value) => setState(() => _departureFuel = value),
+          onChanged: (value) => setState(() => _trip.departure = value),
         ),
         const SizedBox(height: 8),
         if (plan != null)
@@ -2343,7 +2346,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
   Widget _buildNavLogTab() {
     final valid = validPerformance(_ktas, _gph);
-    final wind = ManualWind.parse(_windDirection, _windSpeed);
+    final wind = ManualWind.parse(_trip.direction, _trip.speed);
     final windLegs = [
       for (var i=1; i<_route.length; i++)
         estimateWindLeg(_route[i-1].pos, _route[i].pos, _ktas, _gph, wind),
@@ -2354,7 +2357,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       children: [
         const SizedBox(height: 6),
         if (_aircraftBook.active != null)
-          Text('Aircraft: ${_aircraftBook.active!.name} • Cruise inputs editable for this route',
+          Text('Aircraft: ${_aircraftBook.active!.name} • Confirmed cruise settings persist across routes',
             style: const TextStyle(fontSize: 11, color: Colors.white70)),
         if (_aircraftLoadFailed)
           const Text('Cruise settings could not be verified. Editing is disabled to protect saved data.',
@@ -2384,7 +2387,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         const SizedBox(height: 6),
         Text(
           _planning.needsReview
-              ? 'Review the imported inputs above or apply profile defaults in FUEL.'
+              ? 'Confirm both cruise inputs above or apply profile defaults in FUEL.'
               : valid
               ? 'Initial true course (°T), spherical distance. Still-air estimates and saved comparisons exclude wind, magnetic correction, taxi, climb and reserves. Tap a leg to highlight.'
               : 'Enter supported finite KTAS and GPH values to calculate ETE/fuel.',
@@ -2469,7 +2472,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                         runSpacing: 5,
                         children: [
                           _stat('INIT COURSE', tc == null ? '—' : '${tc.toString().padLeft(3, '0')}°T'),
-                          _stat('DIST', !d.isFinite ? '—' : '${d.toStringAsFixed(1)} NM'),
+                          _stat('DIST', formatDistanceNm(d)),
                           _stat('ETE STILL', h == null ? '—' : formatEte(h)),
                           _stat('FUEL STILL', f == null ? '—' : formatCruiseFuel(f)),
                         ],

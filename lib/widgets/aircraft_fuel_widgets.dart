@@ -268,6 +268,8 @@ class FuelPlanSummary extends StatelessWidget {
   final double reserveMinutes;
   const FuelPlanSummary({super.key, required this.plan, required this.reserveMinutes});
 
+  String _endurance(double hours) => hours > 0 && hours < .01
+      ? '<0.01 h' : '${hours.toStringAsFixed(2)} h';
   String _gal(double number) => number > 0 && number < 0.01
       ? '<0.01 gal' : '${number.toStringAsFixed(2)} gal';
   Widget _line(String label, double value, {bool strong = false, Color? color}) =>
@@ -307,7 +309,7 @@ class FuelPlanSummary extends StatelessWidget {
         plan.reserveMarginGal!.abs(), strong: true,
         color: plan.shortfall ? Colors.amberAccent : Colors.white),
       if (plan.cruiseEnduranceHours != null)
-        Text('Cruise-equivalent endurance incl. reserve: ${plan.cruiseEnduranceHours!.toStringAsFixed(2)} h',
+        Text('Cruise-equivalent endurance incl. reserve: ${_endurance(plan.cruiseEnduranceHours!)}',
           style: const TextStyle(fontSize: 12)),
       const Text('Positive margin is arithmetic only, not confirmation of safe or legal flight.',
         style: TextStyle(fontSize: 11, color: Colors.amberAccent)),

@@ -64,3 +64,33 @@ Native regression `test/iv2de_boundaries_test.dart` covers co-located and reorde
 legs, all-zero totals, independent Decimal equality, real deficit/capacity warnings,
 subdisplay widget formatting and parser/model boundaries. Device-level UI and
 full packaged-candidate checks are still required.
+
+## Independent recheck, PR #44 — IV-2 remains open
+
+Baseline c5c1326. Flutter run 52745342528 reproduced the interrupted GPH
+edit and missing zero endurance. Its three separate METAR reproductions
+remain at 7b18da8 in the same branch history for issue #43. This change
+does not modify the station service or its existing tests.
+
+- **High, confirmed with simulated storage.** Start at 120 KTAS and 10 GPH.
+  Type 1 then 12 and fail the second write. After restarting and entering
+  10 gallons for 120 NM with 30 minutes reserve and no allowances, the old
+  UI/store path used 1 GPH (+8.5 gal margin) instead of withholding a plan.
+  The intended confirmed 12 GPH yields −8 gal. Version 2 stores unconfirmed
+  edits as drafts, suppresses estimates and requires explicit confirmation
+  of both values. Version 1 manual entries require review once. Defaults
+  still apply immediately. Test failed confirmation, retry and restart.
+- **Low, confirmed arithmetic and display.** At .3 gal departure, .1 taxi
+  and .2 extra climb, the old subtraction omitted zero endurance. Test
+  .299, .300 and .301 at 10 GPH for unavailable, zero and positive results.
+  Check small positive distances and endurance remain distinct from zero.
+- **Conditional trip carryover.** With manual wind selected and departure
+  entered, clear or replace the route. Wind, note, timestamp and departure
+  previously survived. Verify blank trip inputs and the visible still-air
+  selection on a new trip. Confirmed aircraft settings continue across routes.
+  Selecting another aircraft clears departure. Ordinary edits keep trip inputs.
+
+Before sign-off, record the full Android run on this revision. On an upgraded
+device check a v1 override, an interrupted edit, a confirmed edit and restart,
+switching aircraft, NAVLOG and FUEL agreement, route clear and invalid-pack
+messaging. The in-memory adapter cannot establish physical write durability.
