@@ -63,14 +63,15 @@ void main() {
     expect(solveWindTriangle(360,100,wind(90,10)),isNull);
   });
 
-  test('leg uses unrounded initial course, distance, wind speed and fuel', () {
+  test('initial heading uses unrounded course and fuel uses integrated time', () {
     const a=LatLng(35,-80),b=LatLng(36,-79);
     final exact=initialTrueCourseDegrees(a,b)!;
     final result=estimateWindLeg(a,b,101.5,5.25,wind(90,20));
     final reference=solveWindTriangle(exact,101.5,wind(90,20))!;
     expect(exact, isNot(equals(trueCourse(a,b))));
     expect(result.triangle!.trueHeading,closeTo(reference.trueHeading,1e-12));
-    expect(result.hours,closeTo(distNm(a,b)/reference.groundSpeedKt,1e-12));
+    // Independent PROJ midpoint reference, not departure GS held constant.
+    expect(result.hours,closeTo(0.882974670905,1e-8));
     expect(result.cruiseFuelGal,closeTo(result.hours!*5.25,1e-12));
     final calm=estimateWindLeg(a,b,101.5,5.25,wind(0,0));
     final still=estimateStillAir(distNm(a,b),101.5,5.25)!;

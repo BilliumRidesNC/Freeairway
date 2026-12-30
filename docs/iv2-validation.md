@@ -5,7 +5,7 @@ Baseline 011a49e. PR #39 adds independent reference cases. IV-2 stays open until
 | Audit item | Work | Evidence required before closure |
 | --- | --- | --- |
 | 01 Invalid coordinates | A, PR #40 | Reject malformed catalog data and both invalid endpoints. Verify no partial fuel plan or numeric route total, and verify bad-pack messaging on device. |
-| 02 Changing course with wind | B | Compare integrated time and fuel against independent long-leg references. Refuse infeasible sections. Verify the course model agrees with route depiction or disclose the difference. |
+| 02 Changing course with wind | B, PR #41 | Compare integrated time and fuel against independent long-leg references. Refuse infeasible sections. Verify the course model agrees with route depiction or disclose the difference. |
 | 03 Aircraft and performance restore | C | Interrupt saves in both orders and restart. Verify profile, explicit overrides and computed margins cannot silently mix revisions. |
 | 04 NAVLOG field synchronization | C | Test real tab lifecycle, rapid profile selection, edits and applying defaults. Compare displayed inputs with computed totals. Record a negative reproduction if appropriate. |
 | 05 Co-located fixes | D | Test adjacent equal IDs, distinct IDs at identical coordinates, reorder and all-zero routes. Apply one explicit policy to calm and still-air totals. |
@@ -17,3 +17,11 @@ Baseline 011a49e. PR #39 adds independent reference cases. IV-2 stays open until
 ## Final review
 
 Re-run the full generated-data suite without skips on the exact candidate. Record the Android build, device and restart checks, independent numerical rerun, and outstanding risks. A passing pull request alone does not close IV-2.
+
+## IV-2B reference method
+
+On the sphere of radius 3440.065 NM, use PROJ geod_inverse for distance and geod_direct for the forward azimuth at each of 20,000 equal-length midpoints. For the local track unit vector t and wind velocity w pointing downwind, compute p = dot(t,w). Sum segment distance divided by p + sqrt(TAS² − |w|² + p²). The test fixtures use feasible synthetic examples. The app uses an independent adaptive integral. No forecast interpolation is assumed.
+
+The three-leg regression now requires 47.988177617 gal including allowances and reserve. The previous initial-speed approximation required 48.188649309 gal. Retain the 48 gal case plus a separate 47.9 gal crossover fixture. Neither margin implies operational suitability.
+
+Heading, correction and groundspeed describe departure. Straight map segments and corridor selection are unchanged. Check labels and frame times on Android before closing this item.
