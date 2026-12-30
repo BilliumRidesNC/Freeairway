@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:latlong2/latlong.dart';
 import 'navigation.dart';
+import 'planning_numbers.dart';
 
 /// Manually entered, unverified wind FROM true north, in knots.
 /// Blank wind is unknown, never assumed calm. Explicit zero knots permits
@@ -9,20 +10,11 @@ class ManualWind {
   final double fromTrue, speedKt;
   const ManualWind._(this.fromTrue, this.speedKt);
 
-  // An underflowed nonzero mantissa is not an explicit zero.
-  static double? _number(String input) {
-    final value = double.tryParse(input.trim());
-    if (value == 0 && RegExp(r'[1-9]').hasMatch(input.split(RegExp('[eE]')).first)) {
-      return null;
-    }
-    return value;
-  }
-
   static ManualWind? parse(String direction, String speed) {
-    final kt = _number(speed);
-    if (kt == null || !kt.isFinite || kt < 0) return null;
+    final kt = parsePlanningNumber(speed);
+    if (!validManualWindSpeed(kt) || kt == null) return null;
     if (kt == 0 && direction.trim().isEmpty) return const ManualWind._(0, 0);
-    final from = _number(direction);
+    final from = parsePlanningNumber(direction);
     if (from == null || !from.isFinite || from < 0 || from > 360) return null;
     return ManualWind._(from % 360, kt);
   }
@@ -39,7 +31,7 @@ class WindTriangle {
 /// closed, including crosswind at TAS and effectively zero forward speed.
 WindTriangle? solveWindTriangle(double? courseTrue, double? ktas, ManualWind? wind) {
   if (courseTrue == null || !courseTrue.isFinite || courseTrue < 0 ||
-      courseTrue >= 360 || ktas == null || !ktas.isFinite || ktas <= 0 ||
+      courseTrue >= 360 || ktas == null || !validCruiseTas(ktas) ||
       wind == null) return null;
   if (wind.speedKt == 0) return WindTriangle(courseTrue, 0, ktas);
 
@@ -61,7 +53,8 @@ class WindLegEstimate {
   /// Departure values only. Time and fuel integrate the whole arc.
   final WindTriangle? triangle;
   final double? hours, cruiseFuelGal;
-  const WindLegEstimate(this.triangle, this.hours, this.cruiseFuelGal);
+  final bool coLocated;
+  const WindLegEstimate(this.triangle, this.hours, this.cruiseFuelGal, {this.coLocated = false});
 }
 
 bool _representableHours(double h) => h.isFinite && h >= 0 &&
@@ -137,15 +130,23 @@ double? _windHours(LatLng a, LatLng b, double distance, double course,
 
 WindLegEstimate estimateWindLeg(LatLng a, LatLng b, double? ktas,
     double? gph, ManualWind? wind) {
+  final distance = distNm(a,b);
+  if (!distance.isFinite || distance < 0 || wind == null || !validCruiseTas(ktas)) {
+    return const WindLegEstimate(null,null,null);
+  }
+  // Co-located fixes contribute zero rather than invalidating a real route.
+  // There is no course, heading, or groundspeed for zero movement.
+  if (distance == 0) {
+    return WindLegEstimate(null, 0, validCruiseRate(gph) ? 0 : null, coLocated: true);
+  }
   final course = initialTrueCourseDegrees(a, b);
   final triangle = solveWindTriangle(course, ktas, wind);
   if (triangle == null) return const WindLegEstimate(null,null,null);
-  final distance = distNm(a,b);
-  final hours = _windHours(a, b, distance, course!, ktas!, wind!);
+  final hours = _windHours(a, b, distance, course!, ktas!, wind);
   if (hours == null) return const WindLegEstimate(null, null, null);
   if (!distance.isFinite || distance <= 0 || !_representableHours(hours) ||
       hours == 0) return WindLegEstimate(triangle,null,null);
-  if (gph == null || !gph.isFinite || gph <= 0) {
+  if (gph == null || !validCruiseRate(gph)) {
     return WindLegEstimate(triangle,hours,null);
   }
   final fuel = hours*gph;
@@ -165,6 +166,10 @@ WindRouteTotals sumWindLegs(Iterable<WindLegEstimate> legs) {
   for (final leg in legs) {
     count++;
     final h=leg.hours, f=leg.cruiseFuelGal;
+    if (leg.coLocated && h == 0) {
+      if (f != 0) fuelValid = false;
+      continue;
+    }
     if (h==null || !_representableHours(h) || h<=0) {
       timeValid=false;
     } else {
@@ -176,7 +181,7 @@ WindRouteTotals sumWindLegs(Iterable<WindLegEstimate> legs) {
       fuel+=f;
     }
   }
-  if (count==0 || !timeValid || !_representableHours(hours)) {
+  if (count==0 || !timeValid || hours<=0 || !_representableHours(hours)) {
     return const WindRouteTotals(null,null);
   }
   return WindRouteTotals(hours,fuelValid && fuel.isFinite ? fuel : null);

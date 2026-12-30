@@ -31,6 +31,8 @@ import 'models/route_airspace.dart';
 import 'models/navigation.dart';
 import 'models/wind_navigation.dart';
 import 'models/aircraft_fuel.dart';
+import 'models/aircraft_planning.dart';
+import 'widgets/cruise_inputs.dart';
 import 'widgets/aircraft_fuel_widgets.dart';
 import 'models/station_weather.dart';
 import 'services/station_store.dart';
@@ -242,13 +244,14 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     (k) => _prefs.getString(k), (k) => _prefs.getStringList(k),
     (k, v) => _prefs.setString(k, v),
   );
-  static const _kKtasKey = 'freeairway_ktas_v1';
-  static const _kGphKey = 'freeairway_gph_v1';
-  static const _kCruiseSettingsKey = 'freeairway_cruise_settings_v2';
-  static const _kAircraftBookKey = 'freeairway_aircraft_book_v1';
-  AircraftBook _aircraftBook = AircraftBook.empty();
+  late final _planningStore = AircraftPlanningStore(
+    (k) => _prefs.getString(k), (k) => _prefs.getDouble(k),
+    (k, v) => _prefs.setString(k, v),
+  );
+  AircraftPlanning _planning = AircraftPlanning.empty();
+  AircraftBook get _aircraftBook => _planning.book;
   bool _aircraftLoadFailed = true, _aircraftSaveFailed = false;
-  Future<void> _aircraftSaveQueue = Future<void>.value();
+  int _cruiseRevision = 0, _planningSaveRevision = 0;
   String _departureFuel = ''; // Session only; never assume full tanks.
   int _departureRevision = 0;
   bool _fuelUsesWind = false; // Session only, explicit choice.
@@ -412,8 +415,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   int? _highlightedLegIndex;
   RouteSnapshot? _snapshot;
 
-  double? _ktas = 100;
-  double? _gph = 5.0;
+  double? get _ktas => _planning.effectiveKtas;
+  double? get _gph => _planning.effectiveGph;
   String _windDirection = '', _windSpeed = '', _windSourceNote = '';
   DateTime? _windEditedUtc; // Entry time, never a weather validity timestamp.
 
@@ -691,28 +694,12 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _loadPersistedState() async {
-    final ktas = await _prefs.getDouble(_kKtasKey);
-    final gph = await _prefs.getDouble(_kGphKey);
-    double? loadedTas = ktas != null && ktas.isFinite && ktas > 0 ? ktas : _ktas;
-    double? loadedGph = gph != null && gph.isFinite && gph > 0 ? gph : _gph;
+    var planning = AircraftPlanning.empty();
+    bool aircraftLoadFailed = false, migratePlanning = false;
     try {
-      final raw = await _prefs.getString(_kCruiseSettingsKey);
-      if (raw != null) {
-        final data = jsonDecode(raw) as Map<String, dynamic>;
-        final tas = data['ktas'];
-        final rate = data['gph'];
-        loadedTas = tas is num && tas.isFinite && tas > 0 ? tas.toDouble() : null;
-        loadedGph = rate is num && rate.isFinite && rate > 0 ? rate.toDouble() : null;
-      }
-    } catch (_) { loadedTas = null; loadedGph = null; }
-    AircraftBook aircraftBook = AircraftBook.empty();
-    bool aircraftLoadFailed = false;
-    try {
-      final raw = await _prefs.getString(_kAircraftBookKey);
-      if (raw != null) {
-        final parsed = AircraftBook.fromJson(jsonDecode(raw));
-        if (parsed == null) { aircraftLoadFailed = true; } else { aircraftBook = parsed; }
-      }
+      final loaded = await _planningStore.load();
+      planning = loaded.state;
+      migratePlanning = loaded.migrated;
     } catch (_) { aircraftLoadFailed = true; }
     AirportVisibility visibility = AirportVisibility.defaults();
     try {
@@ -742,11 +729,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         ..clear()
         ..addAll(restored);
       _snapshot = snapshot;
-      _ktas = loadedTas;
-      _gph = loadedGph;
-      _aircraftBook = aircraftBook;
+      _planning = planning;
+      _cruiseRevision++;
       _aircraftLoadFailed = aircraftLoadFailed;
     });
+    if (migratePlanning && !aircraftLoadFailed) _saveAircraftBook();
     if (migrate) await _persistState();
   }
 
@@ -769,15 +756,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final points = List<Waypoint>.of(_route);
     if (!listEquals(_wxPath, points.map((w) => w.pos).toList())) _scheduleWeather();
     final snapshot = _snapshot;
-    final ktas = _ktas;
-    final gph = _gph;
     final canSaveRoute = _routeRestoreError == null && _routeStore.unlocked;
     final result = _saveQueue.then((_) async {
       try {
         if (canSaveRoute) await _routeStore.save(points, snapshot);
-        await _prefs.setString(_kCruiseSettingsKey, jsonEncode({'ktas': ktas, 'gph': gph}));
-        if (ktas != null) await _prefs.setDouble(_kKtasKey, ktas);
-        if (gph != null) await _prefs.setDouble(_kGphKey, gph);
         if (mounted && _saveFailed) setState(() => _saveFailed = false);
         return canSaveRoute;
       } catch (_) {
@@ -1301,7 +1283,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     for (int i = 0; i < _route.length - 1; i++) {
       totalNm += distNm(_route[i].pos, _route[i + 1].pos);
     }
-    final estimate = _route.length >= 2 && _routeRestoreError == null
+    final estimate = _route.length >= 2 && _routeRestoreError == null && totalNm > 0
         ? estimateStillAir(totalNm, _ktas, _gph) : null;
     final totalHours = estimate?.hours;
     final totalFuel = estimate?.cruiseFuelGal;
@@ -1785,7 +1767,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                   Expanded(child: RouteSummaryMetrics(
                     distance: !totalNm.isFinite || _routeRestoreError != null || _route.length < 2 ? '—' : '${totalNm.toStringAsFixed(1)} NM',
                     ete: totalHours != null ? formatEte(totalHours) : '—',
-                    fuel: totalFuel != null ? '${totalFuel.toStringAsFixed(1)} gal' : '—',
+                    fuel: totalFuel != null ? formatCruiseFuel(totalFuel) : '—',
                   )),
                   if (diffs.isNotEmpty)
                     Container(
@@ -2156,7 +2138,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       ]),
       const SizedBox(height: 5),
       Text(empty ? 'Not entered — wind estimates unavailable.'
-          : wind == null ? 'Enter direction 0–360° true and nonnegative speed; explicit 0 kt permits blank direction.'
+          : wind == null ? 'Enter direction 0–360° true and speed 0–500 kt; explicit 0 kt permits blank direction.'
           : 'Manual wind applied to every leg. Session only.',
           style: TextStyle(fontSize: 10.5, color: wind == null ? Colors.amberAccent : Colors.white70)),
       const SizedBox(height: 6),
@@ -2177,7 +2159,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         const SizedBox(height: 6),
         Wrap(spacing: 14, runSpacing: 5, children: [
           _stat('ROUTE ETE WIND', totals.hours == null ? '—' : formatEte(totals.hours!)),
-          _stat('ROUTE FUEL WIND', totals.cruiseFuelGal == null ? '—' : '${totals.cruiseFuelGal!.toStringAsFixed(1)} gal'),
+          _stat('ROUTE FUEL WIND', totals.cruiseFuelGal == null ? '—' : formatCruiseFuel(totals.cruiseFuelGal!)),
         ]),
         if (totals.hours == null || totals.cruiseFuelGal == null)
           const Text('A complete route total requires a valid estimate on every leg. No partial total or still-air substitution.',
@@ -2188,6 +2170,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
   Widget _buildWindLeg(WindLegEstimate leg) {
     final triangle = leg.triangle;
+    if (leg.coLocated) {
+      return const Text('Co-located fixes: zero movement; no wind heading or groundspeed.',
+        style: TextStyle(fontSize: 10.5, color: Colors.white70));
+    }
     if (triangle == null) {
       return const Text('Wind estimate unavailable. Check airspeed and whether the full leg has a valid course and forward speed.',
           style: TextStyle(fontSize: 10.5, color: Colors.amberAccent));
@@ -2201,40 +2187,32 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       Wrap(spacing: 14, runSpacing: 5, children: [
         _stat('INIT WCA', correction),
         _stat('INIT TRUE HDG', '${(triangle.trueHeading.round()%360).toString().padLeft(3,"0")}°T'),
-        _stat('INIT GS', '${triangle.groundSpeedKt.toStringAsFixed(1)} kt'),
+        _stat('INIT GS', formatGroundSpeed(triangle.groundSpeedKt)),
         _stat('ETE WIND', leg.hours == null ? '—' : formatEte(leg.hours!)),
-        _stat('FUEL WIND', leg.cruiseFuelGal == null ? '—' : '${leg.cruiseFuelGal!.toStringAsFixed(1)} gal'),
+        _stat('FUEL WIND', leg.cruiseFuelGal == null ? '—' : formatCruiseFuel(leg.cruiseFuelGal!)),
       ]),
     ]);
   }
 
   void _saveAircraftBook() {
     if (_aircraftLoadFailed) return;
-    final raw = jsonEncode(_aircraftBook.toJson());
-    _aircraftSaveQueue = _aircraftSaveQueue.then((_) async {
-      try {
-        await _prefs.setString(_kAircraftBookKey, raw);
-        if (mounted && _aircraftSaveFailed) setState(() => _aircraftSaveFailed = false);
-      } catch (_) {
-        if (mounted) setState(() => _aircraftSaveFailed = true);
+    final revision = ++_planningSaveRevision;
+    unawaited(_planningStore.save(_planning).then((ok) {
+      if (mounted && revision == _planningSaveRevision) {
+        setState(() => _aircraftSaveFailed = !ok);
       }
-    });
+    }));
   }
 
   void _applyAircraftBook(AircraftBook book) {
     if (_aircraftLoadFailed) return;
-    final aircraft = book.active;
     setState(() {
-      _aircraftBook = book;
+      _planning = _planning.useBook(book);
+      _cruiseRevision++;
       _departureFuel = '';
       _departureRevision++;
-      if (aircraft != null) {
-        _ktas = aircraft.ktas;
-        _gph = aircraft.gph;
-      }
     });
     _saveAircraftBook();
-    if (aircraft != null) _persistState();
   }
 
   Future<void> _editAircraft(AircraftProfile? previous) async {
@@ -2278,12 +2256,12 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final plan = estimateFuelPlan(profile: aircraft,
       cruiseFuelGal: _fuelUsesWind ? windTotal?.cruiseFuelGal : still?.cruiseFuelGal,
       cruiseGph: _gph, departureGal: departureInvalid ? null : departure);
-    final overridden = aircraft != null && (_ktas != aircraft.ktas || _gph != aircraft.gph);
+    final overridden = aircraft != null && _planning.origin != CruiseOrigin.profileDefaults;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       const Text('AIRCRAFT & FUEL • GROUND TEST', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
       const SizedBox(height: 5),
       if (_aircraftLoadFailed)
-        const Text('Saved aircraft profiles could not be read. Editing is disabled to protect stored data.',
+        const Text('Saved aircraft and cruise settings could not be read. Editing is disabled to protect stored data.',
           style: TextStyle(color: Colors.amberAccent))
       else ...[
         DropdownButton<String>(
@@ -2309,7 +2287,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           ],
         ]),
         if (_aircraftSaveFailed)
-          TextButton(onPressed: _saveAircraftBook, child: const Text('Profile save failed — retry',
+          TextButton(onPressed: _saveAircraftBook, child: const Text('Aircraft/cruise save failed — retry',
             style: TextStyle(color: Colors.amberAccent))),
       ],
       if (aircraft == null)
@@ -2320,7 +2298,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         Text('User-entered, unverified • ${aircraft.source.isEmpty ? "Source not recorded" : aircraft.source}',
           style: const TextStyle(fontSize: 11, color: Colors.amberAccent)),
         Text('Route cruise: ${_ktas?.toString() ?? "—"} KTAS / ${_gph?.toString() ?? "—"} US gal/hr'
-          '${overridden ? " • Navlog override" : " • Profile defaults"}',
+          '${_planning.needsReview ? " • Review required" : overridden ? " • Navlog override" : " • Profile defaults"}',
           style: const TextStyle(fontSize: 12)),
         Text('Usable capacity: ${aircraft.usableGal} US gal • Reserve target: ${aircraft.reserveMinutes} min',
           style: const TextStyle(fontSize: 11, color: Colors.white70)),
@@ -2378,48 +2356,38 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         if (_aircraftBook.active != null)
           Text('Aircraft: ${_aircraftBook.active!.name} • Cruise inputs editable for this route',
             style: const TextStyle(fontSize: 11, color: Colors.white70)),
-        Row(
-          children: [
-            Expanded(
-              child: TextFormField(
-                initialValue: _ktas?.toString() ?? '',
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(
-                  labelText: 'KTAS',
-                  isDense: true,
-                  border: OutlineInputBorder(),
-                ),
-                onChanged: (v) {
-                  final parsed = double.tryParse(v);
-                  setState(() => _ktas = (parsed != null && parsed.isFinite && parsed > 0) ? parsed : null);
-                  _persistState();
-                },
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: TextFormField(
-                initialValue: _gph?.toString() ?? '',
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(
-                  labelText: 'GPH',
-                  isDense: true,
-                  border: OutlineInputBorder(),
-                ),
-                onChanged: (v) {
-                  final parsed = double.tryParse(v);
-                  setState(() => _gph = (parsed != null && parsed.isFinite && parsed > 0) ? parsed : null);
-                  _persistState();
-                },
-              ),
-            ),
-          ],
+        if (_aircraftLoadFailed)
+          const Text('Cruise settings could not be verified. Editing is disabled to protect saved data.',
+            style: TextStyle(fontSize: 11, color: Colors.amberAccent)),
+        if (_aircraftSaveFailed)
+          TextButton(onPressed: _saveAircraftBook,
+            child: const Text('Aircraft/cruise save failed — retry')),
+        CruiseInputs(
+          planning: _planning, revision: _cruiseRevision,
+          enabled: !_aircraftLoadFailed,
+          onTasChanged: (value) {
+            if (_aircraftLoadFailed) return;
+            setState(() => _planning = _planning.edit(value, _planning.gph));
+            _saveAircraftBook();
+          },
+          onRateChanged: (value) {
+            if (_aircraftLoadFailed) return;
+            setState(() => _planning = _planning.edit(_planning.ktas, value));
+            _saveAircraftBook();
+          },
+          onConfirm: () {
+            if (_aircraftLoadFailed) return;
+            setState(() => _planning = _planning.confirmReview());
+            _saveAircraftBook();
+          },
         ),
         const SizedBox(height: 6),
         Text(
-          valid
+          _planning.needsReview
+              ? 'Review the imported inputs above or apply profile defaults in FUEL.'
+              : valid
               ? 'Initial true course (°T), spherical distance. Still-air estimates and saved comparisons exclude wind, magnetic correction, taxi, climb and reserves. Tap a leg to highlight.'
-              : 'Enter valid finite numbers > 0 for KTAS and GPH to calculate ETE/fuel.',
+              : 'Enter supported finite KTAS and GPH values to calculate ETE/fuel.',
           style: TextStyle(
             fontSize: 10.5,
             color: valid ? Colors.white60 : Colors.amberAccent,
@@ -2503,12 +2471,15 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                           _stat('INIT COURSE', tc == null ? '—' : '${tc.toString().padLeft(3, '0')}°T'),
                           _stat('DIST', !d.isFinite ? '—' : '${d.toStringAsFixed(1)} NM'),
                           _stat('ETE STILL', h == null ? '—' : formatEte(h)),
-                          _stat('FUEL STILL', f == null ? '—' : '${f.toStringAsFixed(1)} gal'),
+                          _stat('FUEL STILL', f == null ? '—' : formatCruiseFuel(f)),
                         ],
                       ),
                       if (!d.isFinite)
                         const Text('Invalid waypoint coordinates. Leg and route totals unavailable.',
                             style: TextStyle(color: Colors.amberAccent, fontSize: 10.5))
+                      else if (d == 0)
+                        const Text('Co-located fixes contribute zero distance, time and fuel; no course.',
+                            style: TextStyle(color: Colors.white70, fontSize: 10.5))
                       else if (valid && estimate == null)
                         const Text('Estimate unavailable: check performance inputs.',
                             style: TextStyle(color: Colors.amberAccent, fontSize: 10.5)),
