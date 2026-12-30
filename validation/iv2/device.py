@@ -200,87 +200,124 @@ def check_plan(version, origin):
     need(record[route_key] == route, 'saved route changed')
 
 
+def flutter_timeline():
+    """Use the debug build's local Flutter timeline when available."""
+    import urllib.request
+    import urllib.parse
+    pid = shell('pidof', app)
+    log = shell('logcat -d --pid='+pid+' -s flutter:I')
+    match = re.search(r'http://127\.0\.0\.1:(\d+)(/[-\w=]+/)', log)
+    if not match:
+        print('Dart timeline unavailable')
+        return None
+    port = adb('forward','tcp:0','tcp:'+match[1]).decode().strip()
+    def request(method, **values):
+        url = 'http://127.0.0.1:'+port+match[2]+method+'?'+urllib.parse.urlencode(values)
+        with urllib.request.urlopen(url,timeout=6) as response:
+            return json.load(response)['result']
+    try:
+        request('setVMTimelineFlags',recordedStreams='["Dart","Embedder","GC"]')
+        return request
+    except Exception as exc:
+        print('Optional Dart timeline not enabled', type(exc).__name__)
+        return None
+
+
+def observe(label):
+    """Collect actual presentation timestamps from the app's own BLAST layer.
+    FrameTimeline on API 34 may report only the status bar and compositor.
+    Never count either of those as frames delivered by Flutter.
+    """
+    import shlex
+    import statistics
+    gesture = ('input swipe 810 2100 810 1480 550; sleep .45; '
+               'input swipe 810 1480 810 2100 550; sleep .45; '
+               'input tap 660 1316; sleep .65; input tap 415 1316; sleep .65')
+    shell(gesture)
+    words = screen(label+'-warmed')
+    need(pos(words,'airport',1200) and pos(words,'wind',1400), 'NAVLOG unavailable')
+    layers = shell('dumpsys SurfaceFlinger --list').splitlines()
+    layers = [l for l in layers if 'SurfaceView' in l and app in l and '(BLAST)' in l]
+    print(label,'Flutter surface',layers)
+    need(len(layers)==1, 'expected one Flutter BLAST surface')
+    layer = shlex.quote(layers[0])
+    vm = flutter_timeline()
+    intervals = []
+    for i in range(5):
+        shell('input swipe 810 1480 810 2150 250')
+        time.sleep(1.1)
+        if vm:
+            try:
+                vm('clearVMTimeline')
+            except Exception:
+                vm = None
+        shell('dumpsys SurfaceFlinger --latency-clear')
+        shell('input swipe 810 2100 810 1480 2000')
+        time.sleep(.3)
+        data = shell('dumpsys SurfaceFlinger --latency '+layer)
+        (out/f'{label}-{i}.txt').write_text(data)
+        if vm:
+            try:
+                import gzip
+                events = vm('getVMTimeline')['traceEvents']
+                with gzip.open(out/f'{label}-{i}.json.gz','wt') as f:
+                    json.dump(events,f)
+                print('Flutter timeline events',len(events))
+            except Exception as exc:
+                print('Optional Dart timeline unavailable',type(exc).__name__)
+                vm = None
+        lines = data.splitlines()
+        period = int(lines[0])
+        presented = [int(line.split()[1]) for line in lines[1:]
+                     if 0 < int(line.split()[1]) < 2**63-1]
+        need(len(presented) >= 3 and presented == sorted(set(presented)),
+             'invalid presentation samples')
+        ms = [(b-a)/1e6 for a,b in zip(presented,presented[1:])]
+        intervals.extend(ms)
+        print(label,i,'period ns',period,'intervals',len(ms),'median ms',statistics.median(ms))
+        if i == 0:
+            screen(label+'-legs')
+    shell('input swipe 810 1480 810 2150 240')
+    time.sleep(1.1)
+    screen(label+'-end')
+    need(len(intervals)>=60, 'insufficient app presentation intervals')
+    print(label,'intervals',len(intervals),'ms p50/p95/max',statistics.median(intervals),
+          sorted(intervals)[math.ceil(.95*len(intervals))-1],max(intervals))
+    return intervals
+
+
 def frames():
-    # Use the confirmed record, with no changes to the signed APK.
-    # This test is independent even if the migration interaction failed.
     seed(dict(planning, version=2))
     launch()
     words = expand('trace')
     tab(words, 'navlog')
     nav = screen('trace-inputs')
-    y = pos(nav, 'airport', 1200)[1]
+    need(pos(nav,'unavailable') and pos(nav,'280.1'), 'missing baseline')
+    observe('still')
+    nav = screen('before-wind')
     wind = pos(nav, 'from', 1570) or pos(nav, 'speed', 1570)
     need(wind, 'wind fields not visible')
     for x, value in [(240,270),(820,20)]:
         tap(x, wind[1])
         shell('input text', value)
         time.sleep(.6)
-        # BACK can leave the activity when the emulator uses a hardware keyboard.
         shell('input keyevent KEYCODE_ENTER')
         time.sleep(1)
         if value == 270:
             direction = screen('trace-direction')
             wind = pos(direction, 'speed', 1100) or wind
     current = screen('trace-wind')
-    wind_set = bool(pos(current,'applied') and pos(current,'270') and pos(current,'20',1500))
-    gesture = ('input swipe 810 2100 810 1480 550; sleep .35; '
-               'input swipe 810 1480 810 2100 550; sleep .35; '
-               f'input tap 660 {y}; sleep .4; input tap 415 {y}; sleep .4')
-    shell(gesture)
-    screen('warmed')
-    need(app in shell('dumpsys activity activities'), 'activity unavailable')
-    config = b"""buffers { size_kb: 32768 fill_policy: RING_BUFFER }
-data_sources { config { name: "android.surfaceflinger.frametimeline" } }
-data_sources { config { name: "linux.process_stats" process_stats_config { scan_all_processes_on_start: true } } }
-duration_ms: 25000
-"""
-    trace = '/data/misc/perfetto-traces/iv2.pftrace'
-    print(adb('shell','-T','perfetto','--background-wait','--txt','-c','-','-o',trace,data=config))
-    start = time.monotonic()
-    for _ in range(5):
-        shell(gesture)
-    time.sleep(max(0, 27 - (time.monotonic()-start)))
-    local = str(out/'android.pftrace')
-    adb('pull', trace, local)
-    screen('after-trace')
-    # Cross-check presentation cadence separately during continuous scroll.
-    import shlex
-    layers = shell('dumpsys SurfaceFlinger --list').splitlines()
-    (out/'layers.txt').write_text('\n'.join(layers))
-    layers = [l for l in layers if 'SurfaceView' in l and app in l]
-    print('Flutter layer candidates', layers)
-    swipe = 'input swipe 810 2100 810 1480 1700'
-    for i in range(3):
-        shell('dumpsys SurfaceFlinger --latency-clear')
-        shell(swipe)
-        time.sleep(.2)
-        for k, layer in enumerate(layers):
-            data = shell('dumpsys SurfaceFlinger --latency '+shlex.quote(layer))
-            (out/f'surface-{i}-{k}.txt').write_text(data)
-        if not i:
-            screen('scroll-legs')
-        shell('input swipe 810 1480 810 2100 400')
-        time.sleep(.8)
-    from perfetto.trace_processor import TraceProcessor
-    with TraceProcessor(trace=local) as tp:
-        rows = [vars(r) for r in tp.query("""
-            SELECT ts, dur, layer_name, jank_type, present_type, on_time_finish, process.name AS package
-            FROM actual_frame_timeline_slice JOIN process USING (upid)
-            WHERE dur > 0 ORDER BY ts
-        """)]
-    (out/'frames.json').write_text(json.dumps(rows, indent=2))
-    print('FrameTimeline layers', set(r['layer_name'] for r in rows))
-    flutter = [r for r in rows if 'SurfaceView' in (r['layer_name'] or '') and
-               (app == r['package'] or app in r['layer_name'])]
-    times = sorted(r['dur']/1e6 for r in flutter)
-    need(len(times) >= 60, 'insufficient Flutter surface frames')
-    print('FrameTimeline Flutter surface, total frames', len(times),
-          'ms p50/p95/max', times[len(times)//2], times[math.ceil(.95*len(times))-1], times[-1])
-    from collections import Counter
-    print('Jank classes', Counter(r['jank_type'] for r in flutter))
-    print('Presentation', Counter(r['present_type'] for r in flutter))
-    need(wind_set, 'manual wind must be confirmed')
-    print('Timing evidence requires review. Debug emulator, software GPU.')
+    need(pos(current,'applied') and (pos(current,'2:05') or pos(current,'25.1')),
+         'expected 270/20 result at 120 KTAS and 12 GPH')
+    observe('wind')
+    # Repeat the baseline after a cold launch to check host drift.
+    launch()
+    words = expand('repeat')
+    tab(words, 'navlog')
+    nav = screen('repeat-inputs')
+    need(pos(nav,'unavailable') and pos(nav,'280.1'), 'missing repeat baseline')
+    observe('repeat')
+    print('Capture complete. Timing requires human review. Debug emulator, software GPU.')
 
 
 def bad_pack():
