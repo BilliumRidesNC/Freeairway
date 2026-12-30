@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:latlong2/latlong.dart';
+import 'planning_numbers.dart';
 
 /// Existing spherical model, retained for compatibility with saved snapshots.
 /// This is an estimate, not an ellipsoidal geodesic or a flown track.
@@ -71,8 +72,7 @@ int? trueCourse(LatLng a, LatLng b) {
 }
 
 bool validPerformance(double? ktas, double? gph) =>
-    ktas != null && ktas.isFinite && ktas > 0 &&
-    gph != null && gph.isFinite && gph > 0;
+    validCruiseTas(ktas) && validCruiseRate(gph);
 
 class StillAirEstimate {
   const StillAirEstimate({required this.hours, required this.cruiseFuelGal});
@@ -99,6 +99,17 @@ StillAirEstimate? estimateStillAir(double distanceNm, double? ktas, double? gph)
 }
 
 String formatEte(double hours) {
+  final rawMinutes = hours * 60;
+  if (!rawMinutes.isFinite || hours < 0 || rawMinutes > 9007199254740991) return '—';
+  if (hours > 0 && rawMinutes < 1) return '<1 min';
   final minutes = (hours * 60).round();
   return '${minutes ~/ 60}:${(minutes % 60).toString().padLeft(2, '0')}';
 }
+
+String formatCruiseFuel(double gal) =>
+    !gal.isFinite || gal < 0 ? '—' : gal > 0 && gal < .1
+        ? '<0.1 gal' : '${gal.toStringAsFixed(1)} gal';
+
+String formatGroundSpeed(double kt) =>
+    !kt.isFinite || kt < 0 ? '—' : kt > 0 && kt < .1
+        ? '<0.1 kt' : '${kt.toStringAsFixed(1)} kt';
