@@ -6,10 +6,10 @@ Baseline 011a49e. PR #39 adds independent reference cases. IV-2 stays open until
 | --- | --- | --- |
 | 01 Invalid coordinates | A, PR #40 | Reject malformed catalog data and both invalid endpoints. Verify no partial fuel plan or numeric route total, and verify bad-pack messaging on device. |
 | 02 Changing course with wind | B, PR #41 | Compare integrated time and fuel against independent long-leg references. Refuse infeasible sections. Verify the course model agrees with route depiction or disclose the difference. |
-| 03 Aircraft and performance restore | C | Interrupt saves in both orders and restart. Verify profile, explicit overrides and computed margins cannot silently mix revisions. |
-| 04 NAVLOG field synchronization | C | Test real tab lifecycle, rapid profile selection, edits and applying defaults. Compare displayed inputs with computed totals. Record a negative reproduction if appropriate. |
+| 03 Aircraft and performance restore | C, single-record persistence | Interrupt saves in both orders and restart. Verify profile, explicit overrides and computed margins cannot silently mix revisions. |
+| 04 NAVLOG field synchronization | C, revision-keyed input fields | Test real tab lifecycle, rapid profile selection, edits and applying defaults. Compare displayed inputs with computed totals. Record a negative reproduction if appropriate. |
 | 05 Co-located fixes | D | Test adjacent equal IDs, distinct IDs at identical coordinates, reorder and all-zero routes. Apply one explicit policy to calm and still-air totals. |
-| 06 Unconfirmed defaults | D | Exercise first launch, migration, corrupt preferences and deliberate overrides. Identify example inputs or suppress unconfirmed estimates. |
+| 06 Unconfirmed defaults | C, explicit legacy review / blank first launch | Exercise first launch, migration, corrupt preferences and deliberate overrides. Identify example inputs or suppress unconfirmed estimates. |
 | 07 Fuel roundoff | E | Check decimal equality at 16.2 gallons and actual 0.001 gallon deficits without masking genuine shortfalls. |
 | 08 Display precision | E | Exercise positive sub-minute, sub-tenth gallon and sub-tenth knot values using widget tests. Preserve unrounded totals. |
 | 09 Singularities and numeric extremes | A and E | Check date line, poles, near antipodes and input underflow. Still require an explicit operating range for implausibly large finite speeds and rates and tests of entry fields. |
@@ -25,3 +25,20 @@ On the sphere of radius 3440.065 NM, use PROJ geod_inverse for distance and geod
 The three-leg regression now requires 47.988177617 gal including allowances and reserve. The previous initial-speed approximation required 48.188649309 gal. Retain the 48 gal case plus a separate 47.9 gal crossover fixture. Neither margin implies operational suitability.
 
 Heading, correction and groundspeed describe departure. Straight map segments and corridor selection are unchanged. Check labels and frame times on Android before closing this item.
+
+## IV-2C changes and test scope
+
+The authoritative aircraft planning preference contains the active book, cruise values
+and input provenance in one JSON record, written by one ordered queue. The route
+store has no authority over aircraft performance. A legacy mismatch is preserved for
+review but cannot feed ETE/fuel until confirmed or replaced by profile defaults.
+Legacy custom values also require review, since old defaults and explicit inputs
+were indistinguishable. Fresh installs have no assumed performance. Corrupt present
+records fail closed without reading old keys or rewriting the book. Departure fuel
+and wind basis remain session-only.
+
+Native regression `test/iv2c_aircraft_planning_test.dart` covers both legacy split
+directions, simulated write failure and restart, ordered rapid writes, explicit
+override restoration, corrupt records, and retained/recreated input widgets.
+The mock storage exercises record/queue semantics; physical Android process
+termination and actual tab lifecycle remain device verification items.
