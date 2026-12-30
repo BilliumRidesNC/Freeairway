@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'aircraft_fuel.dart';
+import 'planning_numbers.dart';
 
 /// The aircraft identity, profile and cruise settings must be stored as one
 /// record. An imported mismatch cannot prove that the pilot made an override.
@@ -19,11 +20,13 @@ class AircraftPlanning {
   double? get effectiveKtas => needsReview ? null : ktas;
   double? get effectiveGph => needsReview ? null : gph;
 
-  static double? _input(Object? v) =>
-      v is num && positive(v.toDouble()) ? v.toDouble() : null;
+  static double? _tas(Object? v) =>
+      v is num && validCruiseTas(v.toDouble()) ? v.toDouble() : null;
+  static double? _rate(Object? v) =>
+      v is num && validCruiseRate(v.toDouble()) ? v.toDouble() : null;
 
   static AircraftPlanning imported(AircraftBook book, Object? ktas, Object? gph) {
-    final tas = _input(ktas), rate = _input(gph);
+    final tas = _tas(ktas), rate = _rate(gph);
     final active = book.active;
     final source = active == null
         ? (tas == null && rate == null ? CruiseOrigin.custom : CruiseOrigin.reviewRequired)
@@ -43,11 +46,11 @@ class AircraftPlanning {
   }
 
   AircraftPlanning edit(double? tas, double? rate) => AircraftPlanning._(
-      book, _input(tas), _input(rate), needsReview ? CruiseOrigin.reviewRequired
+      book, _tas(tas), _rate(rate), needsReview ? CruiseOrigin.reviewRequired
           : book.active == null ? CruiseOrigin.custom : CruiseOrigin.navlogOverride);
 
   AircraftPlanning confirmReview() {
-    if (!needsReview || !positive(ktas) || !positive(gph)) return this;
+    if (!needsReview || !validCruiseTas(ktas) || !validCruiseRate(gph)) return this;
     return AircraftPlanning._(book, ktas, gph,
         book.active == null ? CruiseOrigin.custom : CruiseOrigin.navlogOverride);
   }
@@ -61,7 +64,7 @@ class AircraftPlanning {
     if (raw is! Map || raw['version'] != 1 ||
         !raw.containsKey('ktas') || !raw.containsKey('gph')) return null;
     final book = AircraftBook.fromJson(raw['book']);
-    final tas = _input(raw['ktas']), rate = _input(raw['gph']);
+    final tas = _tas(raw['ktas']), rate = _rate(raw['gph']);
     if (book == null || (raw['ktas'] != null && tas == null) ||
         (raw['gph'] != null && rate == null)) return null;
     final origins = CruiseOrigin.values.where((v) => v.name == raw['origin']);
