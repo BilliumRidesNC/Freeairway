@@ -44,6 +44,64 @@ FuelPlan? plan(AircraftPlanning state) => estimateFuelPlan(
   cruiseGph: state.effectiveGph, departureGal: 20);
 
 void main() {
+  // A second tester.enterText would reopen a lost keyboard, hiding the bug.
+  // Drive each edit through one existing input connection, like a phone IME.
+  for (final isTas in [false, true]) {
+    final label = isTas ? 'KTAS' : 'GPH';
+    testWidgets('NAVLOG $label keeps focus, caret and position on first backspace',
+        (tester) async {
+      var state = AircraftPlanning.empty().useBook(book.select('b'));
+      await tester.pumpWidget(MaterialApp(home: Scaffold(
+        body: Align(alignment: Alignment.bottomCenter, child: SizedBox(
+          width: 340, height: 300, child: SingleChildScrollView(
+            child: StatefulBuilder(builder: (context, update) => CruiseInputs(
+              planning: state, revision: 0, enabled: true,
+              onTasChanged: (v) => update(() => state = state.edit(v, state.gph)),
+              onRateChanged: (v) => update(() => state = state.edit(state.ktas, v)),
+              onConfirm: () => update(() => state = state.confirmReview()),
+            )),
+          ),
+        )),
+      )));
+      final field = find.byType(EditableText).at(isTas ? 0 : 1);
+      await tester.showKeyboard(field);
+      await tester.pumpAndSettle();
+      final original = tester.state<EditableTextState>(field);
+      final position = tester.getRect(field);
+      final keyboard = tester.testTextInput;
+      expect(keyboard.isVisible, isTrue);
+
+      Future<void> edit(String text, int caret) async {
+        final value = TextEditingValue(text: text,
+            selection: TextSelection.collapsed(offset: caret));
+        keyboard.updateEditingValue(value);
+        await tester.pumpAndSettle();
+        expect(tester.state<EditableTextState>(field), same(original));
+        expect(original.widget.focusNode.hasFocus, isTrue);
+        expect(keyboard.isVisible, isTrue);
+        expect(original.widget.controller.value, value);
+        expect(tester.getRect(field), position);
+        expect(state.needsReview, isTrue);
+        expect(state.effectiveGph, isNull);
+        expect(state.effectiveKtas, isNull);
+      }
+
+      // Deleting the trailing zero must preserve the decimal and cursor.
+      await edit(isTas ? '140.' : '14.', isTas ? 4 : 3);
+      await edit('', 0);
+      final confirm = find.widgetWithText(OutlinedButton, 'Confirm both cruise inputs');
+      expect(tester.widget<OutlinedButton>(confirm).onPressed, isNull);
+      await edit('1', 1);
+      await edit(isTas ? '120' : '12', 1);
+      await edit(isTas ? '125' : '12.5', isTas ? 3 : 4);
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
+      expect(state.needsReview, isFalse);
+      expect(state.effectiveKtas, isTas ? 125 : 140);
+      expect(state.effectiveGph, isTas ? 14 : 12.5);
+    });
+  }
+
   test('first launch has no implicit aircraft performance', () async {
     final prefs = MemoryPreferences();
     final store = prefs.store();
