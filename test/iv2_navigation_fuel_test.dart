@@ -85,24 +85,41 @@ void main() {
     }
   });
 
-  test('wind changes reserve and capacity outcomes on the same route', () {
+  test('integrated time and fuel agree with independent midpoint references', () {
     final total = sumWindLegs(legs(wind));
-    expect(total.hours, closeTo(4.530304518, 1e-7));
-    expect(formatEte(total.hours!), '4:32');
-    expect(total.cruiseFuelGal, closeTo(39.413649309, 1e-7));
+    expect(total.hours, closeTo(4.507261795, 1e-7));
+    expect(formatEte(total.hours!), '4:30');
+    expect(total.cruiseFuelGal, closeTo(39.213177617, 1e-7));
     final p = plan(total.cruiseFuelGal)!;
-    expect(p.expectedBurnGal, closeTo(41.663649309, 1e-7));
+    expect(p.expectedBurnGal, closeTo(41.463177617, 1e-7));
     expect(p.reserveGal, closeTo(6.525, 1e-9));
-    expect(p.requiredGal, closeTo(48.188649309, 1e-7));
-    expect(p.estimatedRemainingGal, closeTo(6.336350691, 1e-7));
-    expect(p.reserveMarginGal, closeTo(-.188649309, 1e-7));
-    expect(p.shortfall, isTrue);
-    expect(p.exceedsCapacity, isTrue);
+    expect(p.requiredGal, closeTo(47.988177617, 1e-7));
+    expect(p.estimatedRemainingGal, closeTo(6.536822383, 1e-7));
+    expect(p.reserveMarginGal, closeTo(.011822383, 1e-7));
+    expect(p.shortfall, isFalse);
+    expect(p.exceedsCapacity, isFalse);
+
+    // Preserve the crossover check with a capacity between the new totals.
+    const smaller = AircraftProfile(
+      id: 'small', name: 'Smaller', source: 'Test',
+      ktas: 118, gph: 8.7, usableGal: 47.9, taxiGal: .75,
+      extraClimbGal: 1, otherGal: .5, reserveMinutes: 45,
+    );
+    FuelPlan limited(double? cruise) => estimateFuelPlan(
+      profile: smaller, cruiseFuelGal: cruise, cruiseGph: smaller.gph,
+      departureGal: smaller.usableGal,
+    )!;
+    final deficit = limited(total.cruiseFuelGal);
+    expect(deficit.reserveMarginGal, closeTo(-.088177617, 1e-7));
+    expect(deficit.shortfall, isTrue);
+    expect(deficit.exceedsCapacity, isTrue);
 
     final calm = sumWindLegs(legs(ManualWind.parse('', '0')));
     final still = estimateStillAir(509.242039831, 118, 8.7)!;
     expect(calm.hours, closeTo(still.hours, 1e-7));
     expect(calm.cruiseFuelGal, closeTo(37.545811411, 1e-7));
+    expect(limited(still.cruiseFuelGal).shortfall, isFalse);
+    expect(limited(still.cruiseFuelGal).exceedsCapacity, isFalse);
     final q = plan(still.cruiseFuelGal)!;
     expect(q.requiredGal, closeTo(46.320811411, 1e-7));
     expect(q.exceedsCapacity, isFalse);

@@ -2171,7 +2171,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       Text('Source: manual, unverified • Weather currency unknown'
           '${edited == null ? "" : "\nValues last edited: ${edited.toIso8601String().substring(0,16).replaceFirst("T"," ")} UTC"}',
           style: const TextStyle(fontSize: 10.5, color: Colors.amberAccent)),
-      const Text('No automatic winds aloft or surface METAR substitution. Constant wind and initial true course per leg; no magnetic correction, gust, climb, descent, taxi or reserve.',
+      const Text('No automatic winds aloft or surface METAR substitution. Time and fuel use changing great-circle courses with constant manual wind. Straight map lines and weather corridors can differ. No magnetic correction, gust, climb, descent, taxi or reserve.',
           style: TextStyle(fontSize: 10.5, color: Colors.white60)),
       if (wind != null && _route.length >= 2) ...[
         const SizedBox(height: 6),
@@ -2189,7 +2189,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   Widget _buildWindLeg(WindLegEstimate leg) {
     final triangle = leg.triangle;
     if (triangle == null) {
-      return const Text('Wind estimate unavailable: invalid course/TAS or no supported forward solution.',
+      return const Text('Wind estimate unavailable. Check airspeed and whether the full leg has a valid course and forward speed.',
           style: TextStyle(fontSize: 10.5, color: Colors.amberAccent));
     }
     final wca = triangle.correctionDegrees;
@@ -2199,9 +2199,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       const SizedBox(height: 6),
       const Text('MANUAL WIND ESTIMATE', style: TextStyle(fontSize: 10.5, color: Colors.cyanAccent)),
       Wrap(spacing: 14, runSpacing: 5, children: [
-        _stat('WCA', correction),
-        _stat('TRUE HDG', '${(triangle.trueHeading.round()%360).toString().padLeft(3,"0")}°T'),
-        _stat('GS EST.', '${triangle.groundSpeedKt.toStringAsFixed(1)} kt'),
+        _stat('INIT WCA', correction),
+        _stat('INIT TRUE HDG', '${(triangle.trueHeading.round()%360).toString().padLeft(3,"0")}°T'),
+        _stat('INIT GS', '${triangle.groundSpeedKt.toStringAsFixed(1)} kt'),
         _stat('ETE WIND', leg.hours == null ? '—' : formatEte(leg.hours!)),
         _stat('FUEL WIND', leg.cruiseFuelGal == null ? '—' : '${leg.cruiseFuelGal!.toStringAsFixed(1)} gal'),
       ]),
@@ -2336,7 +2336,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         ),
         if (_fuelUsesWind)
           Text(wind == null ? 'Enter valid manual wind in NAVLOG. No still-air fallback.'
-            : 'Manual FROM ${wind.fromTrue.toStringAsFixed(0)}°T at ${wind.speedKt} kt • Currency unverified',
+            : 'Manual FROM ${wind.fromTrue.toStringAsFixed(0)}°T at ${wind.speedKt} kt • Great-circle estimate • Currency unverified',
             style: const TextStyle(fontSize: 11, color: Colors.amberAccent)),
         TextFormField(
           key: ValueKey('departure-fuel-$_departureRevision'), initialValue: _departureFuel,

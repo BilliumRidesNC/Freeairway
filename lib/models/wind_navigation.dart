@@ -58,6 +58,7 @@ WindTriangle? solveWindTriangle(double? courseTrue, double? ktas, ManualWind? wi
 }
 
 class WindLegEstimate {
+  /// Departure values only. Time and fuel integrate the whole arc.
   final WindTriangle? triangle;
   final double? hours, cruiseFuelGal;
   const WindLegEstimate(this.triangle, this.hours, this.cruiseFuelGal);
@@ -66,12 +67,82 @@ class WindLegEstimate {
 bool _representableHours(double h) => h.isFinite && h >= 0 &&
     (h * 60).isFinite && h * 60 <= 9007199254740991;
 
+// Integrate reciprocal groundspeed over spherical arc length. For latitude
+// phi and initial course c, z(s) = sin(phi) cos(s) + cos(phi) cos(c) sin(s).
+// cos(latitude) times the local east/north course components are the
+// conserved axial angular momentum and dz/ds respectively.
+double? _windHours(LatLng a, LatLng b, double distance, double course,
+    double tas, ManualWind wind) {
+  if (wind.speedKt == 0) return distance / tas;
+  if (b.latitude.abs() == 90) return null;
+  const rad = math.pi / 180;
+  final phi = a.latitude * rad;
+  final arc = distance / earthRadiusNm;
+  final z = math.sin(phi);
+  final north = math.cos(phi) * math.cos(course * rad);
+  final east = math.cos(phi) * math.sin(course * rad);
+
+  // Split at latitude extrema and equator crossings. Between cuts the
+  // track angle is monotone and stays in one quadrant. Check both ends
+  // of each interval, including the most restrictive course for strong wind.
+  final cuts = <double>[0];
+  final vertex = math.atan2(north, z);
+  for (var i = -2; i <= 4; i++) {
+    final s = vertex + i * math.pi / 2;
+    if (s > 0 && s < arc) {
+      if (i.isEven && east.abs() < 1e-12) return null;
+      cuts.add(s);
+    }
+  }
+  cuts.add(arc);
+
+  var budget = 2048;
+  double sample(double s) {
+    if (--budget < 0) return double.nan;
+    final y = north * math.cos(s) - z * math.sin(s);
+    final track = (math.atan2(east, y) / rad + 360) % 360;
+    final triangle = solveWindTriangle(track, tas, wind);
+    return triangle == null ? double.nan : earthRadiusNm / triangle.groundSpeedKt;
+  }
+
+  // Adaptive Simpson quadrature in hours. Any unsupported sample or
+  // exhausted refinement budget invalidates the whole leg.
+  double integrate(double lo, double hi, double left, double mid, double right,
+      double tolerance, int depth) {
+    final center = (lo + hi) / 2;
+    final q1 = sample((lo + center) / 2);
+    final q3 = sample((center + hi) / 2);
+    final coarse = (hi - lo) * (left + 4 * mid + right) / 6;
+    final fine = (hi - lo) * (left + 4 * q1 + 2 * mid + 4 * q3 + right) / 12;
+    if (!fine.isFinite || !coarse.isFinite) return double.nan;
+    final delta = fine - coarse;
+    if (delta.abs() <= 15 * (tolerance + 1e-10 * fine)) {
+      return fine + delta / 15;
+    }
+    if (depth == 0) return double.nan;
+    final first = integrate(lo, center, left, q1, mid, tolerance / 2, depth - 1);
+    if (!first.isFinite) return double.nan;
+    return first + integrate(center, hi, mid, q3, right, tolerance / 2, depth - 1);
+  }
+
+  var total = 0.0;
+  for (var i = 1; i < cuts.length; i++) {
+    final lo = cuts[i - 1], hi = cuts[i];
+    total += integrate(lo, hi, sample(lo), sample((lo + hi) / 2), sample(hi),
+        1e-10, 18);
+    if (!total.isFinite) return null;
+  }
+  return total;
+}
+
 WindLegEstimate estimateWindLeg(LatLng a, LatLng b, double? ktas,
     double? gph, ManualWind? wind) {
-  final triangle = solveWindTriangle(initialTrueCourseDegrees(a,b), ktas, wind);
+  final course = initialTrueCourseDegrees(a, b);
+  final triangle = solveWindTriangle(course, ktas, wind);
   if (triangle == null) return const WindLegEstimate(null,null,null);
   final distance = distNm(a,b);
-  final hours = distance / triangle.groundSpeedKt;
+  final hours = _windHours(a, b, distance, course!, ktas!, wind!);
+  if (hours == null) return const WindLegEstimate(null, null, null);
   if (!distance.isFinite || distance <= 0 || !_representableHours(hours) ||
       hours == 0) return WindLegEstimate(triangle,null,null);
   if (gph == null || !gph.isFinite || gph <= 0) {
