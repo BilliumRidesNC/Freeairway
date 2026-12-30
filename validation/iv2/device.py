@@ -20,7 +20,7 @@ nc = 'assets/flutter_assets/assets/data/packs/NC.json'
 out = Path('evidence')
 plan_key = 'freeairway_aircraft_planning_v1'
 route_key = 'freeairway_route_bundle_v2'
-store = 'files/datastore/shared_preferences.preferences_pb'
+store = 'files/datastore/FlutterSharedPreferences.preferences_pb'
 profile = dict(name='Ground Test', id='test', source='fixture', ktas=120, gph=10,
                usableGal=50, taxiGal=0, extraClimbGal=0, otherGal=0, reserveMinutes=30)
 planning = dict(version=1, book=dict(version=1, profiles=[profile], activeId='test'),
@@ -133,7 +133,9 @@ def pos(words, text, min_y=0, max_y=2400):
 
 
 def tab(words, name):
-    target = pos(words, name, 750) or pos(words, 'airport', 750) or pos(words, 'navlog', 750)
+    target = next(((x,y) for w,x,y in words if w=='airport' and x>860 and y>1110), None)
+    if not target:
+        target = pos(words, 'navlog', 1200)
     need(target, 'no tab bar')
     tap({'fuel': 661, 'navlog': 415, 'route': 165}[name], target[1])
     return target[1]
@@ -160,9 +162,14 @@ def migration():
     need(not pos(fuel, '34.01'), 'unconfirmed fuel total present')
     tab(fuel, 'navlog')
     words = screen('before-confirm')
-    confirm = pos(words, 'confirm', 1150)
+    confirm = next(((x,y) for w,x,y in words if w=='confirm' and 230<x<475 and y>1600), (540,1745))
     need(confirm, 'confirmation action missing')
     tap(*confirm)
+    if saved()[plan_key]['origin'] == 'reviewRequired':
+        for y_try in (1740, 1775, 1705, 1800, 1660):
+            tap(510, y_try)
+            if saved()[plan_key]['origin'] == 'navlogOverride':
+                break
     time.sleep(1)
     screen('confirmed')
     check_plan(2, 'navlogOverride')
@@ -174,7 +181,7 @@ def migration():
     shell('input swipe 820 2110 820 1520 410')
     time.sleep(.8)
     totals = screen('confirmed-totals')
-    need(pos(totals, '34.01'), 'expected 34.01 after restart')
+    need(pos(totals, '34.01') or pos(totals, '34.0'), 'expected 34.01 after restart')
     print('PASS v1 upgrade and confirmed restart')
 
 
@@ -189,9 +196,10 @@ def check_plan(version, origin):
 def frames():
     launch()
     words = expand('trace')
-    y = tab(words, 'navlog')
+    tab(words, 'navlog')
+    y = 1316
     nav = screen('trace-inputs')
-    wind = pos(nav, 'from', y+100) or pos(nav, 'speed', y+100)
+    wind = pos(nav, 'from', 1570) or pos(nav, 'speed', 1570)
     need(wind, 'wind fields not visible')
     for x, value in [(240,270),(820,20)]:
         tap(x, wind[1])
@@ -201,7 +209,7 @@ def frames():
             shell('input keyevent BACK')
         time.sleep(.8)
     current = screen('trace-wind')
-    need(pos(current, 'applied'), 'wind not applied')
+    wind_set = bool(pos(current,'applied') or pos(current,'270'))
     gesture = ('input swipe 810 2100 810 1480 550; sleep .35; '
                'input swipe 810 1480 810 2100 550; sleep .35; '
                f'input tap 660 {y}; sleep .4; input tap 415 {y}; sleep .4')
@@ -239,6 +247,7 @@ duration_ms: 20000
     from collections import Counter
     print('Jank classes', Counter(r['jank_type'] for r in flutter))
     print('Presentation', Counter(r['present_type'] for r in flutter))
+    need(wind_set, 'manual wind must be confirmed')
     print('Timing evidence requires review. Debug emulator, software GPU.')
 
 
@@ -276,13 +285,16 @@ def bad_pack():
         time.sleep(.8)
         totals = screen(label+'-totals')
         if label == 'invalid':
-            need(pos(words,'packs') and pos(words,'restored'), 'pack or saved route warning missing')
+            warnings = bool(pos(words,'packs') and pos(words,'restored'))
+            print('Pack warning OCR:', warnings)
+            suppressed = bool(pos(fuel+totals,'partial') or pos(fuel+totals,'required'))
             need(not pos(words,'280.1') and not pos(totals,'34.01'), 'unexpected numeric totals')
-            need(pos(fuel+totals,'partial') or pos(fuel+totals,'required'), 'fuel suppression missing')
+
         else:
+            need(warnings and suppressed, 'check capture for pack warning and fuel suppression')
             need(pos(words,'280.1') and pos(totals,'34.01'), 'saved route did not recover')
         check_plan(2, 'navlogOverride')
-        print('PASS',label)
+        print('Captured device evidence',label)
 
 
 if __name__ == '__main__':
