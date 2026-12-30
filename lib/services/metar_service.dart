@@ -138,10 +138,19 @@ StationWeather parseMetar(String id, Map item) {
   String? ceiling;
   final clouds = item['clouds'];
   if (clouds is List && clouds.isNotEmpty) {
+    // A missing or unrecognized layer could conceal a lower ceiling.
+    const nonCeiling = {'CLR', 'SKC', 'FEW', 'SCT', 'NSC', 'NCD'};
+    const ceilingCovers = {'BKN', 'OVC', 'VV'};
+    final unresolved = clouds.any((layer) =>
+        layer is! Map ||
+        (!nonCeiling.contains(layer['cover']) &&
+            !ceilingCovers.contains(layer['cover'])));
     final ceilingLayers = clouds.whereType<Map>().where(
-      (c) => const {'BKN', 'OVC', 'VV'}.contains(c['cover']),
+      (c) => ceilingCovers.contains(c['cover']),
     ).toList();
-    if (ceilingLayers.isNotEmpty) {
+    if (unresolved) {
+      ceiling = 'Unknown cloud layer';
+    } else if (ceilingLayers.isNotEmpty) {
       final known = ceilingLayers.where((c) => c['base'] is num).toList()
         ..sort((a, b) => (a['base'] as num).compareTo(b['base'] as num));
       if (known.length != ceilingLayers.length) {
@@ -154,7 +163,7 @@ StationWeather parseMetar(String id, Map item) {
       final first = clouds.first as Map;
       final cover = first['cover'];
       final base = first['base'];
-      if (const {'CLR', 'SKC', 'FEW', 'SCT', 'NSC', 'NCD'}.contains(cover)) {
+      if (nonCeiling.contains(cover)) {
         ceiling = base != null ? 'None ($cover $base)' : 'None ($cover)';
       }
     }
