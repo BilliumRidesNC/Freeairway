@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../models/aircraft_fuel.dart';
+import '../models/planning_numbers.dart';
 import '../models/aircraft_registration.dart';
 import '../models/aircraft_performance_reference.dart';
 
@@ -195,7 +196,7 @@ class _AircraftProfileDialogState extends State<AircraftProfileDialog> {
     super.dispose();
   }
 
-  Widget _number(TextEditingController controller, String label, {bool allowZero = false}) =>
+  Widget _number(TextEditingController controller, String label, {bool allowZero = false, bool Function(double?)? supported, String? range}) =>
     Padding(padding: const EdgeInsets.only(bottom: 10), child: TextFormField(
       controller: controller,
       keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -205,6 +206,7 @@ class _AircraftProfileDialogState extends State<AircraftProfileDialog> {
         if (value == null || (!allowZero && value == 0)) {
           return allowZero ? 'Enter a number ≥ 0 (explicit zero allowed)' : 'Enter a positive number';
         }
+        if (supported != null && !supported(value)) return range;
         return null;
       },
     ));
@@ -241,8 +243,8 @@ class _AircraftProfileDialogState extends State<AircraftProfileDialog> {
           }),
         TextFormField(controller: _source, maxLength: 160,
           decoration: const InputDecoration(labelText: 'Source / notes (optional)', border: OutlineInputBorder())),
-        _number(_tas, 'Cruise KTAS'),
-        _number(_rate, 'Cruise US gal/hr'),
+        _number(_tas, 'Cruise KTAS', supported: validCruiseTas, range: 'Enter 0.01–2000 KTAS'),
+        _number(_rate, 'Cruise US gal/hr', supported: validCruiseRate, range: 'Enter 0.01–10000 GPH'),
         _number(_capacity, 'Usable capacity (US gal)'),
         _number(_taxi, 'Taxi / startup (US gal)', allowZero: true),
         _number(_climb, 'Extra climb (US gal)', allowZero: true),
