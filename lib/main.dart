@@ -109,10 +109,7 @@ class Waypoint {
         city: j['city'] as String? ?? '',
         isVor: (j['isVor'] as bool?) ?? false,
         airportType: AirportType.parse(j['airportType']),
-        pos: LatLng(
-          (j['lat'] as num).toDouble(),
-          (j['lon'] as num).toDouble(),
-        ),
+        pos: parseWaypointPosition(j['lat'], j['lon']),
         runway: j['runway'] as String?,
         freq: j['freq'] as String?,
         elev: j['elev'] as String?,
@@ -633,9 +630,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final ids = items.map((w) => w.id).toSet();
     if (items.length != pack.count || ids.length != items.length ||
         items.any((w) => w.id.trim().isEmpty || _stateById[w.id] != pack.state ||
-            !w.pos.latitude.isFinite ||
-            !w.pos.longitude.isFinite || w.pos.latitude.abs() > 90 ||
-            w.pos.longitude.abs() > 180)) {
+            !validPosition(w.pos))) {
       throw const FormatException('Regional pack data mismatch');
     }
     return items;
@@ -1788,7 +1783,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
               child: Row(
                 children: [
                   Expanded(child: RouteSummaryMetrics(
-                    distance: _routeRestoreError != null || _route.length < 2 ? '—' : '${totalNm.toStringAsFixed(1)} NM',
+                    distance: !totalNm.isFinite || _routeRestoreError != null || _route.length < 2 ? '—' : '${totalNm.toStringAsFixed(1)} NM',
                     ete: totalHours != null ? formatEte(totalHours) : '—',
                     fuel: totalFuel != null ? '${totalFuel.toStringAsFixed(1)} gal' : '—',
                   )),
@@ -2026,7 +2021,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           children: [
             Expanded(
               child: OutlinedButton.icon(
-                onPressed: () => _saveSnapshot(totalNm, totalFuel),
+                onPressed: totalNm.isFinite ? () => _saveSnapshot(totalNm, totalFuel) : null,
                 icon: const Icon(Icons.bookmark_border, size: 16),
                 label: Text(_snapshot == null ? 'SAVE SNAPSHOT' : 'UPDATE SNAPSHOT (${_snapshot!.savedTimeLabel})',
                     style: const TextStyle(fontSize: 11)),
@@ -2506,12 +2501,15 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                         runSpacing: 5,
                         children: [
                           _stat('INIT COURSE', tc == null ? '—' : '${tc.toString().padLeft(3, '0')}°T'),
-                          _stat('DIST', '${d.toStringAsFixed(1)} NM'),
+                          _stat('DIST', !d.isFinite ? '—' : '${d.toStringAsFixed(1)} NM'),
                           _stat('ETE STILL', h == null ? '—' : formatEte(h)),
                           _stat('FUEL STILL', f == null ? '—' : '${f.toStringAsFixed(1)} gal'),
                         ],
                       ),
-                      if (valid && estimate == null)
+                      if (!d.isFinite)
+                        const Text('Invalid waypoint coordinates. Leg and route totals unavailable.',
+                            style: TextStyle(color: Colors.amberAccent, fontSize: 10.5))
+                      else if (valid && estimate == null)
                         const Text('Estimate unavailable: check performance inputs.',
                             style: TextStyle(color: Colors.amberAccent, fontSize: 10.5)),
                       if (wind != null) _buildWindLeg(windLegs[i]),
