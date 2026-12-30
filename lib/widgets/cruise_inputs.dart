@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../models/aircraft_fuel.dart';
+import '../models/planning_numbers.dart';
 import '../models/aircraft_planning.dart';
 
 /// External changes bump revision; user keystrokes do not remount the field.
@@ -14,11 +14,6 @@ class CruiseInputs extends StatelessWidget {
   const CruiseInputs({super.key, required this.planning, required this.revision,
     required this.enabled, required this.onTasChanged, required this.onRateChanged, required this.onConfirm});
 
-  double? _value(String raw) {
-    final parsed = parseFuelNumber(raw);
-    return positive(parsed) ? parsed : null;
-  }
-
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
@@ -30,13 +25,15 @@ class CruiseInputs extends StatelessWidget {
       else if (planning.book.active == null)
         const Text('Custom cruise assumptions • enter aircraft-specific values.',
             style: TextStyle(fontSize: 11, color: Colors.white70)),
+      const Text('Technical input range: 0.01–2000 KTAS / 0.01–10000 GPH; not aircraft limits.',
+        style: TextStyle(fontSize: 10, color: Colors.white70)),
       Row(children: [
         Expanded(child: TextFormField(
           key: ValueKey('cruise-ktas-$revision'),
           enabled: enabled, initialValue: planning.ktas?.toString() ?? '',
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
           decoration: const InputDecoration(labelText: 'KTAS', isDense: true, border: OutlineInputBorder()),
-          onChanged: (v) => onTasChanged(_value(v)),
+          onChanged: (v) => onTasChanged(parsePlanningNumber(v)),
         )),
         const SizedBox(width: 10),
         Expanded(child: TextFormField(
@@ -44,12 +41,12 @@ class CruiseInputs extends StatelessWidget {
           enabled: enabled, initialValue: planning.gph?.toString() ?? '',
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
           decoration: const InputDecoration(labelText: 'GPH', isDense: true, border: OutlineInputBorder()),
-          onChanged: (v) => onRateChanged(_value(v)),
+          onChanged: (v) => onRateChanged(parsePlanningNumber(v)),
         )),
       ]),
       if (planning.needsReview)
         OutlinedButton(
-          onPressed: enabled && positive(planning.ktas) && positive(planning.gph)
+          onPressed: enabled && validCruiseTas(planning.ktas) && validCruiseRate(planning.gph)
               ? onConfirm : null,
           child: const Text('Confirm both cruise inputs'),
         ),
