@@ -106,6 +106,10 @@ String formatEte(double hours) {
   return '${minutes ~/ 60}:${(minutes % 60).toString().padLeft(2, '0')}';
 }
 
+String formatDistanceNm(double nm) =>
+    !nm.isFinite || nm < 0 ? '—' : nm > 0 && nm < .1
+        ? '<0.1 NM' : '${nm.toStringAsFixed(1)} NM';
+
 String formatCruiseFuel(double gal) =>
     !gal.isFinite || gal < 0 ? '—' : gal > 0 && gal < .1
         ? '<0.1 gal' : '${gal.toStringAsFixed(1)} gal';

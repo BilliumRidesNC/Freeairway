@@ -154,7 +154,7 @@ FuelPlan? estimateFuelPlan({
   // Gross cruise-equivalent endurance of planned fuel after allowances;
   // includes the reserve, so it is not an allowable flight time.
   final afterAllowances = departure == null ? null :
-      departure - profile.taxiGal - profile.extraClimbGal - profile.otherGal;
+      _fuelDifference(departure, profile.taxiGal + profile.extraClimbGal + profile.otherGal);
   final endurance = afterAllowances == null || afterAllowances < 0 ? null :
       afterAllowances / rate;
   return FuelPlan(

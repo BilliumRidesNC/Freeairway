@@ -45,9 +45,10 @@ class AircraftPlanning {
         needsReview ? CruiseOrigin.reviewRequired : CruiseOrigin.custom);
   }
 
+  /// A syntactically valid prefix is still a draft, even after a restart.
+  /// Only the confirmation action can make an edit effective.
   AircraftPlanning edit(double? tas, double? rate) => AircraftPlanning._(
-      book, _tas(tas), _rate(rate), needsReview ? CruiseOrigin.reviewRequired
-          : book.active == null ? CruiseOrigin.custom : CruiseOrigin.navlogOverride);
+      book, _tas(tas), _rate(rate), CruiseOrigin.reviewRequired);
 
   AircraftPlanning confirmReview() {
     if (!needsReview || !validCruiseTas(ktas) || !validCruiseRate(gph)) return this;
@@ -56,12 +57,12 @@ class AircraftPlanning {
   }
 
   Map<String, Object?> toJson() => {
-    'version': 1, 'book': book.toJson(), 'ktas': ktas, 'gph': gph,
+    'version': 2, 'book': book.toJson(), 'ktas': ktas, 'gph': gph,
     'origin': origin.name,
   };
 
   static AircraftPlanning? fromJson(Object? raw) {
-    if (raw is! Map || raw['version'] != 1 ||
+    if (raw is! Map || (raw['version'] != 1 && raw['version'] != 2) ||
         !raw.containsKey('ktas') || !raw.containsKey('gph')) return null;
     final book = AircraftBook.fromJson(raw['book']);
     final tas = _tas(raw['ktas']), rate = _rate(raw['gph']);
@@ -74,6 +75,13 @@ class AircraftPlanning {
         (active == null || tas != active.ktas || rate != active.gph)) return null;
     if (origin == CruiseOrigin.navlogOverride && active == null) return null;
     if (origin == CruiseOrigin.custom && active != null) return null;
+    // v1 autosaved each keystroke as custom/override. Preserve the values,
+    // but require one review because explicit confirmation cannot be proven.
+    final manual = origin == CruiseOrigin.navlogOverride || origin == CruiseOrigin.custom;
+    if (manual && (tas != null || rate != null) &&
+        (raw['version'] == 1 || tas == null || rate == null)) {
+      return AircraftPlanning._(book, tas, rate, CruiseOrigin.reviewRequired);
+    }
     return AircraftPlanning._(book, tas, rate, origin);
   }
 }
@@ -100,10 +108,11 @@ class AircraftPlanningStore {
     _loaded = false;
     final current = await readString(key);
     if (current != null) {
-      final state = AircraftPlanning.fromJson(jsonDecode(current));
+      final raw = jsonDecode(current);
+      final state = AircraftPlanning.fromJson(raw);
       if (state == null) throw const FormatException('Invalid aircraft planning record');
       _loaded = true;
-      return (state: state, migrated: false);
+      return (state: state, migrated: raw['version'] == 1);
     }
     final legacyBook = await readString(legacyBookKey);
     final book = legacyBook == null ? AircraftBook.empty()

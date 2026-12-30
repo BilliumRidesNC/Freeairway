@@ -112,7 +112,7 @@ void main() {
     final hold = Completer<void>();
     prefs.holdNext = hold;
     final pending = store.save(next);
-    final latest = store.save(next.edit(150, 13));
+    final latest = store.save(next.edit(150, 13).confirmReview());
     await Future<void>.delayed(Duration.zero);
     final beforeCommit = (await prefs.store().load()).state;
     expect(beforeCommit.book.activeId, 'a');
@@ -182,6 +182,10 @@ void main() {
     expect(find.text('Fuel 12.01'), findsOneWidget);
     await tester.enterText(find.byType(TextFormField).at(1), '13');
     await tester.pump();
+    expect(state.needsReview, isTrue);
+    expect(find.text('Fuel —'), findsOneWidget);
+    await tester.tap(find.text('Confirm both cruise inputs'));
+    await tester.pump();
     expect(state.origin, CruiseOrigin.navlogOverride);
     expect(state.ktas, 140);
     expect(state.gph, 13);
@@ -192,5 +196,37 @@ void main() {
     expect(value(0), '140.0');
     expect(value(1), '14.0');
     expect(find.text('Fuel 12.01'), findsOneWidget);
+  });
+
+  test('v1 manual settings require review once, profile defaults remain effective', () async {
+    final defaults = AircraftPlanning.empty().useBook(book.select('a'));
+    for (final base in [AircraftPlanning.empty(), defaults]) {
+      final prefs = MemoryPreferences();
+      final old = base.edit(120, 1).confirmReview();
+      prefs.values[AircraftPlanningStore.key] = jsonEncode({...old.toJson(), 'version': 1});
+      final store = prefs.store();
+      final loaded = await store.load();
+      expect(loaded.migrated, isTrue);
+      expect(loaded.state.book.activeId, base.book.activeId);
+      expect(loaded.state.gph, 1);
+      expect(loaded.state.needsReview, isTrue);
+      expect(loaded.state.effectiveGph, isNull);
+      expect(await store.save(loaded.state), isTrue);
+      final restored = (await prefs.store().load()).state;
+      expect(restored.needsReview, isTrue);
+      expect(restored.edit(1, 12).effectiveKtas, isNull);
+      expect(restored.edit(null, 12).confirmReview().needsReview, isTrue);
+      expect(restored.edit(120, .001).confirmReview().needsReview, isTrue);
+      expect(await store.save(restored.edit(120, 12).confirmReview()), isTrue);
+      final valid = await prefs.store().load();
+      expect(valid.migrated, isFalse);
+      expect(valid.state.effectiveGph, 12);
+      expect(valid.state.effectiveKtas, 120);
+      expect(valid.state.origin, old.origin);
+    }
+    final profile = AircraftPlanning.fromJson({...defaults.toJson(), 'version': 1})!;
+    expect(profile.effectiveGph, 5);
+    expect(profile.effectiveKtas, 100);
+    expect(AircraftPlanning.fromJson({...defaults.toJson(), 'version': 3}), isNull);
   });
 }

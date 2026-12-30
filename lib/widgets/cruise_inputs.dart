@@ -19,8 +19,8 @@ class CruiseInputs extends StatelessWidget {
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       if (planning.needsReview)
-        const Text('Imported cruise settings are unverified and may belong to another aircraft. '
-          'Check both inputs, then confirm them or apply aircraft defaults. Estimates are withheld.',
+        const Text('Unconfirmed cruise inputs. Check KTAS and GPH for this aircraft. '
+          'Estimates are withheld until you confirm both values or apply profile defaults.',
           style: TextStyle(fontSize: 11, color: Colors.amberAccent))
       else if (planning.book.active == null)
         const Text('Custom cruise assumptions • enter aircraft-specific values.',

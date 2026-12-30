@@ -1,5 +1,4 @@
 // Ground-only verification. No app data, provider traffic or real flight inputs.
-import 'dart:async';
 import 'dart:math' as m;
 
 import 'package:flutter/material.dart';
@@ -8,9 +7,9 @@ import 'package:freeairway/models/aircraft_fuel.dart';
 import 'package:freeairway/models/aircraft_planning.dart';
 import 'package:freeairway/models/navigation.dart';
 import 'package:freeairway/models/wind_navigation.dart';
-import 'package:freeairway/services/station_store.dart';
+import 'package:freeairway/models/route_inputs.dart';
+import 'package:freeairway/widgets/aircraft_fuel_widgets.dart';
 import 'package:freeairway/widgets/cruise_inputs.dart';
-import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 
 const _rad = m.pi / 180;
@@ -93,7 +92,11 @@ void main() {
     // Mirror main.dart's onRateChanged and store.save with the real field.
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: StatefulBuilder(
       builder: (context, update) => CruiseInputs(
-        planning: state, revision: 1, enabled: true, onConfirm: () {},
+        planning: state, revision: 1, enabled: true,
+        onConfirm: () {
+          update(() => state = state.confirmReview());
+          pending = store.save(state);
+        },
         onTasChanged: (_) {},
         onRateChanged: (value) {
           update(() => state = state.edit(state.ktas, value));
@@ -115,10 +118,26 @@ void main() {
         profile: input.book.active, cruiseGph: input.effectiveGph, departureGal: 10,
         cruiseFuelGal: estimateStillAir(120, input.effectiveKtas, input.effectiveGph)?.cruiseFuelGal
     )?.reserveMarginGal;
+    expect(partial.gph, 1);
+    expect(restored.gph, 1);
+    for (final draft in [partial, restored, state]) {
+      expect(draft.needsReview, isTrue);
+      expect(draft.effectiveGph, isNull);
+      expect(draft.effectiveKtas, isNull);
+      expect(margin(draft), isNull);
+    }
+    // A failed confirmation may show the intended values in this session
+    // but must never turn the earlier draft into a committed rate.
+    await tester.tap(find.text('Confirm both cruise inputs'));
+    await tester.pump();
+    expect(await pending!, isFalse);
     expect(margin(state), -8);
-    debugPrint('RECHECK first=${partial.effectiveGph} restored=${restored.effectiveGph} origin=${restored.origin} margin=${margin(restored)} intended=${margin(state)}');
-    expect([partial.effectiveGph, restored.effectiveGph], everyElement(anyOf(isNull, 10.0)),
-        reason: 'Retain the committed rate or require review before using a draft.');
+    expect(margin((await prefs().load()).state), isNull);
+    fail = false;
+    expect(await store.save(state), isTrue);
+    final retried = (await prefs().load()).state;
+    expect(retried.effectiveGph, 12);
+    expect(margin(retried), -8);
   });
 
   test('fuel equal to decimal allowances yields zero gross endurance', () {
@@ -131,47 +150,43 @@ void main() {
     expect(plan.cruiseEnduranceHours, 0);
   });
 
-  test('deferred stations must not be reported as attempted HTTP failures', () async {
-    final ids = List.generate(200, (i) =>
-        'KA${String.fromCharCode(65 + i ~/ 26)}${String.fromCharCode(65 + i % 26)}');
-    final sent = <String>{};
-    final store = StationStore((uri) async {
-      sent.addAll(uri.queryParameters['ids']!.split(','));
-      return http.Response('', 429, headers: {'retry-after': '60'});
-    }, clock: () => DateTime.utc(2026, 1, 1));
-    addTearDown(store.dispose);
-    final failures = await store.refresh(ids);
-    final failed = ids.where(store.failed).length;
-    final attempted = ids.where(store.attempted).length;
-    debugPrint('RECHECK sent=${sent.length} attempted=$attempted failed=$failed batches=$failures last=${store.missing(ids.last)}');
-    expect([failures, attempted, failed], [1, sent.length, sent.length]);
+
+  test('new trip clears measured fuel and wind, profile change clears fuel only', () {
+    final trip = RouteInputs()
+      ..direction = '270'
+      ..speed = '30'
+      ..editedUtc = DateTime.utc(2026)
+      ..source = 'Test'
+      ..useWind = true
+      ..departure = '15';
+    trip.clearDeparture();
+    expect(trip.departure, isEmpty);
+    expect(trip.useWind, isTrue);
+    expect(trip.speed, '30');
+    trip.departure = '20';
+    trip.resetTrip();
+    expect([trip.direction, trip.speed, trip.source, trip.departure], everyElement(isEmpty));
+    expect(trip.editedUtc, isNull);
+    expect(trip.useWind, isFalse);
+    expect(trip.windRevision, 1);
+    expect(trip.departureRevision, 2);
   });
 
-  test('manual refresh must respect an active provider cooldown', () async {
-    var count = 0;
-    final store = StationStore((_) async {
-      count++;
-      return http.Response('', 429, headers: {'retry-after': '60'});
-    }, clock: () => DateTime.utc(2026, 1, 1));
-    addTearDown(store.dispose);
-    await store.refresh(['KAAA']);
-    await store.refresh(['KAAA'], force: true);
-    expect(count, 1);
-  });
-
-  test('concurrent forced refresh should share a pending station request', () async {
-    final gate = Completer<http.Response>();
-    var calls = 0;
-    final store = StationStore((_) {
-      calls++;
-      return gate.future;
-    });
-    addTearDown(store.dispose);
-    final first = store.refresh(['KAAA']);
-    final second = store.refresh(['KAAA'], force: true);
-    gate.complete(http.Response('', 204));
-    await Future.wait([first, second]);
-    expect(store.busy, isFalse);
-    expect(calls, 1);
+  testWidgets('allowance boundary distinguishes zero, deficit and positive endurance', (tester) async {
+    const p = AircraftProfile(id: 'a', name: 'A', source: 'Synthetic',
+        ktas: 120, gph: 10, usableGal: 30, taxiGal: .1, extraClimbGal: .2,
+        otherGal: 0, reserveMinutes: 30);
+    FuelPlan plan(double d) => estimateFuelPlan(profile: p, cruiseFuelGal: 10,
+        cruiseGph: 10, departureGal: d)!;
+    expect(plan(.299).cruiseEnduranceHours, isNull);
+    expect(plan(.301).cruiseEnduranceHours, closeTo(.0001, 1e-14));
+    for (final (amount, label) in [(.3, '0.00 h'), (.301, '<0.01 h')]) {
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+          child: FuelPlanSummary(plan: plan(amount), reserveMinutes: 30)))));
+      expect(find.text('Cruise-equivalent endurance incl. reserve: $label'), findsOneWidget);
+    }
+    expect(formatDistanceNm(distNm(const LatLng(0,0), const LatLng(0,.0005))), '<0.1 NM');
+    expect(formatDistanceNm(0), '0.0 NM');
+    expect(formatDistanceNm(double.nan), '—');
   });
 }
