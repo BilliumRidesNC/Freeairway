@@ -1,4 +1,7 @@
+import 'dart:math' as math;
+
 import 'aircraft_registration.dart';
+import 'planning_numbers.dart';
 
 /// Pilot-controlled planning assumptions (manual or reference-assisted), not
 /// certified or verified for the aircraft by the app. All volumes are US gallons.
@@ -16,7 +19,7 @@ class AircraftProfile {
 
   bool get valid => id.trim().isNotEmpty && name.trim().isNotEmpty &&
     name.length <= 80 && source.length <= 160 &&
-    positive(ktas) && positive(gph) && positive(usableGal) &&
+    validCruiseTas(ktas) && validCruiseRate(gph) && positive(usableGal) &&
     nonnegative(taxiGal) && nonnegative(extraClimbGal) && nonnegative(otherGal) &&
     positive(reserveMinutes);
 
@@ -53,7 +56,7 @@ class AircraftProfile {
 bool nonnegative(double? v) => v != null && v.isFinite && v >= 0 && v <= 1e9;
 bool positive(double? v) => nonnegative(v) && v! > 0;
 double? parseFuelNumber(String raw) {
-  final v = double.tryParse(raw.trim());
+  final v = parsePlanningNumber(raw);
   return nonnegative(v) ? v : null;
 }
 
@@ -104,6 +107,15 @@ class AircraftBook {
   }
 }
 
+// A bounded relative machine-noise band for a few additions/multiplications.
+// At the existing 1e9 gal cap this stays below 0.000002 gal. Do not round
+// estimates or suppress a real 0.001 gal deficit.
+double _fuelDifference(double a, double b) {
+  final difference = a - b;
+  final noise = 8 * 2.220446049250313e-16 * math.max(a.abs(), b.abs());
+  return difference.abs() <= noise ? 0.0 : difference;
+}
+
 class FuelPlan {
   final double cruiseGal, taxiGal, extraClimbGal, otherGal, reserveGal;
   final double expectedBurnGal, requiredGal, usableCapacityGal;
@@ -114,7 +126,7 @@ class FuelPlan {
     required this.requiredGal, required this.usableCapacityGal, this.departureGal,
     this.estimatedRemainingGal, this.reserveMarginGal, this.cruiseEnduranceHours,
   });
-  bool get exceedsCapacity => requiredGal > usableCapacityGal;
+  bool get exceedsCapacity => _fuelDifference(requiredGal, usableCapacityGal) > 0;
   bool get shortfall => reserveMarginGal != null && reserveMarginGal! < 0;
 }
 
@@ -127,7 +139,7 @@ FuelPlan? estimateFuelPlan({
   required double? cruiseGph, required double? departureGal,
 }) {
   if (profile == null || !profile.valid || !positive(cruiseFuelGal) ||
-      !positive(cruiseGph)) return null;
+      !validCruiseRate(cruiseGph)) return null;
   final cruise = cruiseFuelGal!;
   final rate = cruiseGph!;
   final reserve = profile.reserveMinutes / 60 * rate;
@@ -137,8 +149,8 @@ FuelPlan? estimateFuelPlan({
       required <= burn) return null;
   final validDeparture = nonnegative(departureGal) && departureGal! <= profile.usableGal;
   final departure = validDeparture ? departureGal : null;
-  final margin = departure == null ? null : departure - required;
-  final remaining = departure == null ? null : departure - burn;
+  final margin = departure == null ? null : _fuelDifference(departure, required);
+  final remaining = departure == null ? null : _fuelDifference(departure, burn);
   // Gross cruise-equivalent endurance of planned fuel after allowances;
   // includes the reserve, so it is not an allowable flight time.
   final afterAllowances = departure == null ? null :
