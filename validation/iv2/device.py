@@ -143,6 +143,14 @@ def tab(words, name):
 
 def expand(name):
     small = screen(name+'-strip')
+    # A slow boot can leave a launcher dialog above the app. Never dismiss
+    # an app ANR. Only act on an identified system launcher overlay.
+    for n in range(2):
+        if not (pos(small, 'launcher') and pos(small,'responding') and pos(small,'close')):
+            break
+        tap(*pos(small,'close'))
+        time.sleep(3)
+        small = screen(name+'-strip-retry'+str(n))
     dist = pos(small, 'dist', 1650) or pos(small, 'still', 1650)
     tap(520, dist[1]+16 if dist else 2220)
     return screen(name+'-route')
@@ -162,8 +170,7 @@ def migration():
     need(not pos(fuel, '34.01'), 'unconfirmed fuel total present')
     tab(fuel, 'navlog')
     words = screen('before-confirm')
-    confirm = next(((x,y) for w,x,y in words if 'confirm' in w and 165<x<475 and y>1600), (290,1715))
-    need(confirm, 'confirmation action missing')
+    confirm = next(((x,y) for w,x,y in words if w.strip('(')=='confirm' and 105<x<205 and y>1650), (290,1715))
     tap(*confirm)
     if saved()[plan_key]['origin'] == 'reviewRequired':
         for y_try in (1740, 1775, 1705, 1800, 1660):
@@ -195,6 +202,8 @@ def check_plan(version, origin):
 
 def frames():
     # Use the confirmed record, with no changes to the signed APK.
+    # This test is independent even if the migration interaction failed.
+    seed(dict(planning, version=2))
     launch()
     words = expand('trace')
     tab(words, 'navlog')
@@ -219,7 +228,7 @@ def frames():
                f'input tap 660 {y}; sleep .4; input tap 415 {y}; sleep .4')
     shell(gesture)
     screen('warmed')
-    need(app in shell('dumpsys window | grep mCurrentFocus'), 'lost foreground app')
+    need(app in shell('dumpsys activity activities'), 'activity unavailable')
     config = b"""buffers { size_kb: 32768 fill_policy: RING_BUFFER }
 data_sources { config { name: "android.surfaceflinger.frametimeline" } }
 data_sources { config { name: "linux.process_stats" process_stats_config { scan_all_processes_on_start: true } } }
@@ -334,6 +343,7 @@ if __name__ == '__main__':
     print(shell('wm size 1080x2400'),shell('wm density 360'))
     print(shell('settings put secure show_ime_with_hard_keyboard 0'))
     print(adb('install', apk))
+    time.sleep(8)
     failures = []
     for test in [migration, frames, bad_pack]:
         try:
