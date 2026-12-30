@@ -162,7 +162,7 @@ def migration():
     need(not pos(fuel, '34.01'), 'unconfirmed fuel total present')
     tab(fuel, 'navlog')
     words = screen('before-confirm')
-    confirm = next(((x,y) for w,x,y in words if w=='confirm' and 230<x<475 and y>1600), (540,1745))
+    confirm = next(((x,y) for w,x,y in words if 'confirm' in w and 165<x<475 and y>1600), (290,1715))
     need(confirm, 'confirmation action missing')
     tap(*confirm)
     if saved()[plan_key]['origin'] == 'reviewRequired':
@@ -181,7 +181,7 @@ def migration():
     shell('input swipe 820 2110 820 1520 410')
     time.sleep(.8)
     totals = screen('confirmed-totals')
-    need(pos(totals, '34.01') or pos(totals, '34.0'), 'expected 34.01 after restart')
+    need(pos(totals, '34.01'), 'expected 34.01 after restart')
     print('PASS v1 upgrade and confirmed restart')
 
 
@@ -194,52 +194,75 @@ def check_plan(version, origin):
 
 
 def frames():
+    # Use the confirmed record, with no changes to the signed APK.
     launch()
     words = expand('trace')
     tab(words, 'navlog')
-    y = 1316
     nav = screen('trace-inputs')
+    y = pos(nav, 'airport', 1200)[1]
     wind = pos(nav, 'from', 1570) or pos(nav, 'speed', 1570)
     need(wind, 'wind fields not visible')
     for x, value in [(240,270),(820,20)]:
         tap(x, wind[1])
         shell('input text', value)
-        time.sleep(.4)
-        if 'mInputShown=true' in shell('dumpsys input_method'):
-            shell('input keyevent BACK')
-        time.sleep(.8)
+        time.sleep(.6)
+        # BACK can leave the activity when the emulator uses a hardware keyboard.
+        shell('input keyevent KEYCODE_ENTER')
+        time.sleep(1)
+        if value == 270:
+            direction = screen('trace-direction')
+            wind = pos(direction, 'speed', 1100) or wind
     current = screen('trace-wind')
-    wind_set = bool(pos(current,'applied') or pos(current,'270'))
+    wind_set = bool(pos(current,'applied') and pos(current,'270') and pos(current,'20',1500))
     gesture = ('input swipe 810 2100 810 1480 550; sleep .35; '
                'input swipe 810 1480 810 2100 550; sleep .35; '
                f'input tap 660 {y}; sleep .4; input tap 415 {y}; sleep .4')
     shell(gesture)
     screen('warmed')
+    need(app in shell('dumpsys window | grep mCurrentFocus'), 'lost foreground app')
     config = b"""buffers { size_kb: 32768 fill_policy: RING_BUFFER }
 data_sources { config { name: "android.surfaceflinger.frametimeline" } }
 data_sources { config { name: "linux.process_stats" process_stats_config { scan_all_processes_on_start: true } } }
-duration_ms: 20000
+duration_ms: 25000
 """
     trace = '/data/misc/perfetto-traces/iv2.pftrace'
     print(adb('shell','-T','perfetto','--background-wait','--txt','-c','-','-o',trace,data=config))
     start = time.monotonic()
     for _ in range(5):
         shell(gesture)
-    time.sleep(max(0, 22 - (time.monotonic()-start)))
+    time.sleep(max(0, 27 - (time.monotonic()-start)))
     local = str(out/'android.pftrace')
     adb('pull', trace, local)
     screen('after-trace')
+    # Cross-check presentation cadence separately during continuous scroll.
+    import shlex
+    layers = shell('dumpsys SurfaceFlinger --list').splitlines()
+    (out/'layers.txt').write_text('\n'.join(layers))
+    layers = [l for l in layers if 'SurfaceView' in l and app in l]
+    print('Flutter layer candidates', layers)
+    swipe = 'input swipe 810 2100 810 1480 1700'
+    for i in range(3):
+        shell('dumpsys SurfaceFlinger --latency-clear')
+        shell(swipe)
+        time.sleep(.2)
+        for k, layer in enumerate(layers):
+            data = shell('dumpsys SurfaceFlinger --latency '+shlex.quote(layer))
+            (out/f'surface-{i}-{k}.txt').write_text(data)
+        if not i:
+            screen('scroll-legs')
+        shell('input swipe 810 1480 810 2100 400')
+        time.sleep(.8)
     from perfetto.trace_processor import TraceProcessor
     with TraceProcessor(trace=local) as tp:
         rows = [vars(r) for r in tp.query("""
-            SELECT ts, dur, layer_name, jank_type, present_type, on_time_finish
+            SELECT ts, dur, layer_name, jank_type, present_type, on_time_finish, process.name AS package
             FROM actual_frame_timeline_slice JOIN process USING (upid)
-            WHERE process.name = 'com.billium.freeairway' AND dur > 0
-            ORDER BY ts
+            WHERE dur > 0 ORDER BY ts
         """)]
     (out/'frames.json').write_text(json.dumps(rows, indent=2))
     print('FrameTimeline layers', set(r['layer_name'] for r in rows))
-    flutter = [r for r in rows if 'SurfaceView' in (r['layer_name'] or '')]
+    flutter = [r for r in rows if 'SurfaceView' in (r['layer_name'] or '') and
+               (app == r['package'] or app in r['layer_name'])]
     times = sorted(r['dur']/1e6 for r in flutter)
     need(len(times) >= 60, 'insufficient Flutter surface frames')
     print('FrameTimeline Flutter surface, total frames', len(times),
