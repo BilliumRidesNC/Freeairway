@@ -288,10 +288,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       http.get(url, headers: {'User-Agent': 'FreeAirway/0.5-alpha'}));
   bool _demoMode = false;
   bool _routeOnly = false;
-  String? get _lastWxError {
-    final count = _wxTargets.where(_liveWx.failed).length;
-    return count == 0 ? null : '$count station requests failed';
-  }
+  String? get _lastWxError => _liveWx.warning(_wxTargets);
 
   // Reuse the filtered list and label layout across weather and UI updates.
   Object? _markerKey;
@@ -459,7 +456,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     tileError: _tileFailure,
     installed: _offline.length,
     damaged: _regions.where((p) => p.store.damaged).length,
-    failedWx: _wxTargets.where(_liveWx.failed).length,
+    failedWx: _wxTargets.where((id) => _liveWx.failed(id) && !_liveWx.deferred(id)).length,
   );
 
   Future<void> _setOnline(bool value) async {
@@ -1002,7 +999,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       center: camera?.center ?? const LatLng(35.65, -79.4),
       visible: (point) => bounds?.contains(point) ?? false,
     );
-    await _liveWx.refresh(_wxTargets, force:force);
+    await _liveWx.refresh(_wxTargets, force: force, viewport: true, priority: [
+      for (final w in _route) if (!w.isVor) w.weatherId,
+      if (selected != null && !selected.isVor) selected.weatherId,
+    ]);
     if (mounted) setState(() {});
   }
 
@@ -1721,6 +1721,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final c = _catColor(w, wx);
     final id = w.weatherId;
     final missing = _liveWx.pending(id) ? 'WX…'
+        : _liveWx.deferred(id) ? 'DEFERRED'
         : _liveWx.failed(id) ? 'FAILED'
         : _liveWx.attempted(id) ? 'NO OBS'
         : isWeatherStation(id) ? 'NOT YET' : 'N/A';
@@ -1814,7 +1815,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                 borderRadius: BorderRadius.circular(6),
               ),
               child: Text(
-                'WX refresh: $_lastWxError; failed stations may show cached observations.',
+                'WX refresh • $_lastWxError. Check observation times and cache labels.',
                 style: const TextStyle(fontSize: 10, color: Colors.redAccent),
               ),
             ),

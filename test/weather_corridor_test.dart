@@ -80,9 +80,14 @@ void main() {
     final store = StationStore((_) => ++calls==1 ? late.future :
         Future.value(report('IFR',0)), clock:()=>time);
     final first = store.refresh(['KBDN','KRDM']);
-    await store.refresh(['KBDN'],force:true);
+    // Invalidate the old generation and resume before its response arrives.
+    // A forced refresh within the same generation now shares pending work.
+    store.pause(true);
+    store.pause(false);
+    final resumed = store.refresh(['KBDN','KRDM'],force:true);
     late.complete(report('VFR',-10));
-    await first;
+    await Future.wait([first, resumed]);
+    expect(calls, 2);
     expect(store['KBDN']!.fltCat,'IFR');
     expect(store.missing('KRDM'),'No report returned');
     expect(store.busy,isFalse);

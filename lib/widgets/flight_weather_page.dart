@@ -74,12 +74,25 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
       _error = null;
     });
     try {
-      final errors = await _store.refresh(_observations, force:true);
+      final errors = await _store.refresh(_observations,
+          force: true, priority: _eligible);
+      if (!mounted) return;
+      if (_blocked || _store.paused || _store.coolingDown ||
+          _observations.any(_store.deferred)) {
+        setState(() {
+          _tafs = _tafs.map((key, value) => MapEntry(key, value.asCached()));
+          _queried = false;
+          final warning = _store.warning(_observations);
+          _error = 'Refresh incomplete. ${warning ?? "Weather retrieval paused."} '
+              'Forecast refresh deferred. Check cached report times.';
+        });
+        return;
+      }
       final tafs = await fetchTafs(_requested, _tafs, _request);
       if (!mounted) return;
       setState(() {
         _tafs = tafs.reports;
-        _queried = true;
+        _queried = !tafs.failed;
         if (errors > 0 || tafs.failed) {
           _error = 'Refresh incomplete: '
               '${errors > 0 ? "METAR request failed. " : ""}'
@@ -206,6 +219,8 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
           icon: const Icon(Icons.refresh),
           label: Text(_busy ? 'Retrieving…' : _cooldown(_lastRequest) ? 'Refresh (wait 60 sec)' : 'Refresh METARs & TAFs'),
         ),
+        if (!_busy && _error == null && !widget.demo && _store.warning(_observations) != null)
+          Text(_store.warning(_observations)!, style: const TextStyle(color: Colors.amberAccent)),
         if (_error != null) Text(_error!, style: const TextStyle(color: Colors.amberAccent)),
         if (widget.corridor.isNotEmpty && !widget.demo) _nearby(),
         for (final waypoint in widget.waypoints) ...[

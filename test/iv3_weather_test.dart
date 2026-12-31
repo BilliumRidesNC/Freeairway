@@ -48,6 +48,8 @@ void main() {
           reason: 'The other 150 stations never left the phone.');
       expect(ids.where(store.attempted).toSet(), sent);
       expect(ids.where(store.failed).toSet(), sent);
+      expect(ids.where(store.deferred).length, 150);
+      expect(store.warning(ids), 'Failed stations: 50 • Deferred stations: 150');
     });
 
     for (final hint in ['60', 'Thu, 31 Dec 2026 12:01:00 GMT']) {
@@ -108,6 +110,119 @@ void main() {
       expect(store.busy, isFalse);
       expect(calls, 1);
       expect(store.attempted('KBBB'), isFalse);
+    });
+  });
+
+  group('IV-3B shared queue and recovery', () {
+    test('overlap shares one failure and retains the other stations', () async {
+      final first = Completer<http.Response>();
+      final sent = <String>[];
+      final store = StationStore((uri) {
+        sent.add(uri.queryParameters['ids']!);
+        return sent.length == 1
+            ? first.future : Future.value(_json([_row('KCCC', 2)]));
+      }, wait: (_) async {}, clock: () => _now);
+      addTearDown(store.dispose);
+      final map = store.refresh(['KAAA', 'KBBB']);
+      final manual = store.refresh(['KAAA', 'KBBB', 'KCCC'], force: true);
+      expect(sent, ['KAAA,KBBB']);
+      first.complete(http.Response('', 400));
+      expect(await Future.wait([map, manual]), [1, 1]);
+      expect(sent, ['KAAA,KBBB', 'KCCC']);
+      expect(store.failed('KAAA'), isTrue);
+      expect(store['KCCC']!.freshnessAt(_now), WxFreshness.current);
+      expect(store.busy, isFalse);
+    });
+
+    test('pan drops obsolete queued IDs but keeps joined and priority work',
+        () async {
+      final first = Completer<http.Response>();
+      final sent = <String>[];
+      final waits = <Duration>[];
+      final store = StationStore((uri) {
+        sent.add(uri.queryParameters['ids']!);
+        return sent.length == 1 ? first.future : Future.value(http.Response('', 204));
+      }, wait: (d) async { waits.add(d); }, clock: () => _now);
+      addTearDown(store.dispose);
+      final a = store.refresh(['KAAA'], viewport: true);
+      final b = store.refresh(['KBBB', 'KCCC'], viewport: true);
+      final joined = store.refresh(['KCCC'], force: true);
+      final c = store.refresh(['KDDD', 'KEEE'], viewport: true, priority: ['KEEE']);
+      first.complete(http.Response('', 204));
+      await Future.wait([a, b, joined, c]);
+      expect(sent, ['KAAA', 'KEEE,KCCC,KDDD']);
+      expect(waits, [const Duration(seconds: 1)]);
+      expect(store.attempted('KBBB'), isFalse);
+      expect(store.attempted('KCCC'), isTrue);
+      expect(store.busy, isFalse);
+    });
+
+    test('provider delay survives pause, preserves timestamps and expires',
+        () async {
+      var now = _now;
+      final replies = [
+        _json([_row('KAAA', 5)]),
+        http.Response('', 503, headers: {'retry-after': '120'}),
+        _json([_row('KAAA', 0)]),
+      ];
+      final store = StationStore((_) async => replies.removeAt(0),
+          clock: () => now, wait: (_) async {});
+      addTearDown(store.dispose);
+      await store.refresh(['KAAA']);
+      final observed = store['KAAA']!.obsTime;
+      await store.refresh(['KBBB']);
+      store.pause(true);
+      store.pause(false);
+      await store.refresh(['KAAA'], force: true);
+      expect(store.deferred('KAAA'), isTrue);
+      expect(store.failed('KAAA'), isFalse);
+      expect(store['KAAA']!.isCached, isTrue);
+      expect(store['KAAA']!.obsTime, observed);
+      expect(replies.length, 1);
+      now = now.add(const Duration(minutes: 2));
+      await store.refresh(['KAAA']);
+      expect(store.warning(['KAAA']), isNull);
+      expect(store['KAAA']!.isCached, isFalse);
+      expect(store['KAAA']!.obsTime, _now);
+      expect(replies, isEmpty);
+    });
+
+    test('malformed Retry-After defers later work without a retry storm',
+        () async {
+      var calls = 0;
+      final store = _store((_) async {
+        calls++;
+        return http.Response('', 429, headers: {'retry-after': 'invalid'});
+      });
+      await store.refresh(['KAAA']);
+      await store.refresh(['KBBB'], force: true);
+      expect(calls, 1);
+      expect(store.missing('KBBB'), 'METAR refresh deferred');
+      expect(store.attempted('KBBB'), isFalse);
+    });
+
+    test('a pause during backoff suppresses the retry and stale writes',
+        () async {
+      var calls = 0;
+      final waiting = Completer<void>();
+      final release = Completer<void>();
+      final store = StationStore((_) async {
+        calls++;
+        return http.Response('', 429, headers: {'retry-after': '4'});
+      }, wait: (d) {
+        waiting.complete();
+        return release.future;
+      });
+      addTearDown(store.dispose);
+      final pending = store.refresh(['KAAA']);
+      await waiting.future;
+      store.pause(true);
+      release.complete();
+      await pending;
+      await Future<void>.delayed(Duration.zero);
+      expect(calls, 1);
+      expect(store.attempted('KAAA'), isFalse);
+      expect(store.busy, isFalse);
     });
   });
 

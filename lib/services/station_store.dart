@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import '../models/station_weather.dart';
@@ -8,94 +10,198 @@ import 'metar_service.dart';
 class StationStore extends ChangeNotifier {
   final Future<http.Response> Function(Uri) request;
   final DateTime Function() clock;
-  StationStore(this.request, {DateTime Function()? clock}) : clock = clock ?? DateTime.now;
+  final Future<void> Function(Duration) _wait;
+  late final _cooldown = MetarCooldown(clock);
 
-  final _reports = <String,StationWeather>{};
-  final _checked = <String,DateTime>{};
+  StationStore(this.request, {DateTime Function()? clock,
+      Future<void> Function(Duration)? wait})
+      : clock = clock ?? DateTime.now,
+        _wait = wait ?? ((d) => Future<void>.delayed(d));
+
+  final _reports = <String, StationWeather>{};
+  final _checked = <String, DateTime>{};
   final _failed = <String>{};
-  final _pending = <String,int>{};
-  int _serial = 0;
+  final _deferred = <String>{};
+
+  // One completion per station. A non-null token identifies one failed batch
+  // even when several callers share some or all of its stations.
+  final _pending = <String, Completer<Object?>>{};
+  final _queue = <String>{};
+  final _priority = <String>{};
+  final _viewportOnly = <String>{};
+  DateTime? _lastStart;
+  int _generation = 0;
+  bool _draining = false;
   bool _closed = false;
   bool _paused = false;
+
   bool get busy => _pending.isNotEmpty;
+  bool get coolingDown => _cooldown.active;
+  bool get paused => _paused || _closed;
   StationWeather? operator [](String id) => _reports[id];
   bool attempted(String id) => _checked.containsKey(id);
   bool failed(String id) => _failed.contains(id);
   bool pending(String id) => _pending.containsKey(id);
+  bool deferred(String id) => _deferred.contains(id);
 
   String missing(String id) {
     if (!isWeatherStation(id)) return 'No eligible weather station';
     if (pending(id)) return 'Retrieving METAR…';
+    if (deferred(id)) return 'METAR refresh deferred';
     if (failed(id)) return 'Request failed';
     if (!attempted(id)) return 'Not yet retrieved';
     return _reports.containsKey(id) ? 'Incomplete report' : 'No report returned';
   }
 
+  String? warning(Iterable<String> targets) {
+    final failures = targets.where((id) => failed(id) && !deferred(id)).length;
+    final delayed = targets.where(deferred).length;
+    final parts = [
+      if (failures > 0) 'Failed stations: $failures',
+      if (delayed > 0) 'Deferred stations: $delayed',
+    ];
+    return parts.isEmpty ? null : parts.join(' • ');
+  }
+
   void pause(bool value) {
     _paused = value;
-    if (value) _pending.clear();
+    if (!value) return;
+    _generation++;
+    for (final pending in _pending.values) {
+      pending.complete(null);
+    }
+    _pending.clear();
+    _priority.clear();
+    _queue.clear();
+    _viewportOnly.clear();
   }
 
   bool _due(String id, DateTime now) {
-    if (pending(id)) return false;
     final last = _checked[id];
-    if (last == null || last.isAfter(now)) return true;
+    if (deferred(id) || last == null || last.isAfter(now)) return true;
     final current = _reports[id]?.freshnessAt(now) == WxFreshness.current;
-    if (!failed(id) && !_reports.containsKey(id)) return now.difference(last) >= const Duration(minutes: 10);
-    return now.difference(last) >= Duration(minutes: current ? 10 : 1);
+    final empty = !failed(id) && !_reports.containsKey(id);
+    return now.difference(last) >= Duration(minutes: current || empty ? 10 : 1);
   }
 
-  Future<int> refresh(Iterable<String> targets, {bool force=false}) async {
-    if (_paused || _closed) return 0;
+  /// A forced refresh bypasses the local freshness interval only. Joins wait
+  /// for the same result, including the failure of a shared batch.
+  Future<int> refresh(Iterable<String> targets, {bool force = false,
+      Iterable<String> priority = const [], bool viewport = false}) async {
+    if (paused) return 0;
     final now = clock().toUtc();
-    final ids = targets.where(isWeatherStation)
-        .where((id) => force || _due(id,now)).toSet();
-    if (ids.isEmpty) return 0;
-    final serial = ++_serial;
-    for (final id in ids) {
-      _pending[id] = serial;
+    final ids = targets.where(isWeatherStation).toSet();
+    final preferred = priority.toSet();
+    if (viewport) {
+      // Discard obsolete unsent map work without cancelling route-page joins.
+      for (final id in _viewportOnly.difference(ids)) {
+        _queue.remove(id);
+        _priority.remove(id);
+        _viewportOnly.remove(id);
+        _pending.remove(id)?.complete(null);
+      }
     }
+    final waits = <Future<Object?>>[];
+    for (final id in ids) {
+      if (!_pending.containsKey(id)) {
+        if (!force && !_due(id, now)) continue;
+        _pending[id] = Completer<Object?>();
+        _queue.add(id);
+        if (viewport) _viewportOnly.add(id);
+      }
+      if (!viewport) _viewportOnly.remove(id);
+      if (_queue.contains(id) && preferred.contains(id)) _priority.add(id);
+      waits.add(_pending[id]!.future);
+    }
+    if (waits.isEmpty) return 0;
     notifyListeners();
-    final result = await refreshMetars(stationIds: ids, previous: const {},
-      request: (uri) {
-        if (_closed || _paused || !ids.any((id) => _pending[id] == serial)) {
-          return Future.value(http.Response('', 204));
+    if (!_draining) unawaited(_drain());
+    final results = await Future.wait(waits);
+    return results.whereType<Object>().toSet().length;
+  }
+
+  Future<void> _drain() async {
+    _draining = true;
+    try {
+      final budget = MetarRetryBudget();
+      while (!paused && _queue.isNotEmpty) {
+        // Pace the whole session. Retry delays already wait at least a second.
+        final last = _lastStart;
+        if (!coolingDown && last != null) {
+          final elapsed = clock().toUtc().difference(last);
+          const spacing = Duration(seconds: 1);
+          if (elapsed < spacing) {
+            await _wait(elapsed.isNegative ? spacing : spacing - elapsed);
+            if (paused || _queue.isEmpty) break;
+          }
         }
-        return request(uri);
-      },
-      onBatch: (batch, reports, error) {
-        if (_closed || _paused) return;
+        final generation = _generation;
+        final batch = coolingDown
+            ? _queue.toSet()
+            : _priority.followedBy(_queue.where((id) => !_priority.contains(id)))
+                .take(50).toSet();
+        _queue.removeAll(batch);
+        _priority.removeAll(batch);
+        _viewportOnly.removeAll(batch);
+        final result = await refreshMetars(
+          stationIds: batch, previous: const {}, budget: budget,
+          cooldown: _cooldown, wait: _wait,
+          cancelled: () => generation != _generation,
+          request: (uri) {
+            _lastStart = clock().toUtc();
+            return request(uri);
+          },
+        );
+        if (generation != _generation) continue;
+        final failure = result.failedBatches > 0 ? Object() : null;
         for (final id in batch) {
-          if (_pending[id] != serial) continue;
-          _pending.remove(id);
-          final time = clock().toUtc();
-          _checked[id] = time;
-          final old = _reports[id], next = reports[id];
-          if (error) {
-            _failed.add(id);
-            if (old != null) _reports[id] = old.asCached();
-            continue;
-          }
-          _failed.remove(id);
-          if (next == null) {
-            _reports.remove(id);
-          } else if (old?.obsTime != null &&
-              !old!.obsTime!.isAfter(time.add(const Duration(minutes: 5))) &&
-              (next.obsTime == null || next.obsTime!.isBefore(old.obsTime!))) {
-            _reports[id] = old.asCached();
+          if (result.deferred.contains(id)) {
+            // Keep the previous attempt and observation times intact.
+            _deferred.add(id);
+            _cache(id);
           } else {
-            _reports[id] = next;
+            _deferred.remove(id);
+            _apply(id, result.reports[id], failure != null);
           }
+          _pending.remove(id)!.complete(failure);
         }
         notifyListeners();
-      });
-    return result.failedBatches;
+      }
+    } finally {
+      _draining = false;
+    }
+  }
+
+  void _cache(String id) {
+    final old = _reports[id];
+    if (old != null) _reports[id] = old.asCached();
+  }
+
+  void _apply(String id, StationWeather? next, bool error) {
+    final time = clock().toUtc();
+    _checked[id] = time;
+    if (error) {
+      _failed.add(id);
+      _cache(id);
+      return;
+    }
+    _failed.remove(id);
+    final oldTime = _reports[id]?.obsTime;
+    if (next == null) {
+      _reports.remove(id);
+    } else if (oldTime != null &&
+        !oldTime.isAfter(time.add(const Duration(minutes: 5))) &&
+        (next.obsTime == null || next.obsTime!.isBefore(oldTime))) {
+      _cache(id);
+    } else {
+      _reports[id] = next;
+    }
   }
 
   @override
   void dispose() {
     _closed = true;
-    _pending.clear();
+    pause(true);
     super.dispose();
   }
 }

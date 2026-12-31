@@ -6,6 +6,27 @@ import 'package:freeairway/widgets/flight_weather_page.dart';
 import 'package:http/http.dart' as http;
 
 void main() {
+  testWidgets('route weather reports deferral without inventing a no-report result',
+      (tester) async {
+    var calls = 0;
+    final store = StationStore((_) async {
+      calls++;
+      return http.Response('', 429, headers: {'retry-after': '120'});
+    });
+    await store.refresh(['KAAA']);
+    await tester.pumpWidget(MaterialApp(home: FlightWeatherPage(
+      store: store, initial: const {}, demo: false,
+      waypoints: const [WeatherWaypoint('KBBB', 'KBBB')],
+    )));
+    await tester.tap(find.text('Refresh METARs & TAFs'));
+    await tester.pumpAndSettle();
+    expect(calls, 1);
+    expect(find.textContaining('Deferred stations: 1'), findsOneWidget);
+    expect(find.textContaining('No forecast available from refresh.'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    store.dispose();
+  });
+
   testWidgets('Route weather reads live map changes and sends corridor refresh back',
       (tester) async {
     final time = DateTime.now().toUtc().subtract(const Duration(minutes: 2));
@@ -19,7 +40,7 @@ void main() {
           'rawOb':'$id test', 'fltCat':category,
         }
       ]),200);
-    });
+    }, wait: (_) async {});
     await tester.pumpWidget(MaterialApp(home: FlightWeatherPage(
       store: store, initial: const {}, demo:false,
       waypoints: const [WeatherWaypoint('VOR',null)],

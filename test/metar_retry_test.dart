@@ -49,6 +49,8 @@ void main() {
           headers: {'retry-after': ++calls == 1 ? '4' : '60'}),
     );
     expect(calls, 2);
-    expect(result.failedBatches, 2);
+    expect(result.failedBatches, 1);
+    expect(result.totalBatches, 1);
+    expect(result.deferred, {'KCLT'});
   });
 }

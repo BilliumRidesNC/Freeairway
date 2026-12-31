@@ -1,13 +1,50 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show HttpDate;
 import 'package:http/http.dart' as http;
 import '../models/station_weather.dart';
+
+// One cooldown per live station store. All times are UTC.
+class MetarCooldown {
+  final DateTime Function() clock;
+  MetarCooldown(this.clock);
+
+  DateTime? _until;
+  bool get active => _until != null && clock().toUtc().isBefore(_until!);
+
+  Duration delayFor(String hint) {
+    const fallback = Duration(minutes: 1);
+    final seconds = int.tryParse(hint.trim());
+    if (seconds != null) {
+      if (seconds < 0 || seconds > 253402300799) return fallback;
+      return Duration(seconds: seconds == 0 ? 1 : seconds);
+    }
+    try {
+      final delay = HttpDate.parse(hint.trim()).difference(clock().toUtc());
+      return delay < const Duration(seconds: 1) ? const Duration(seconds: 1) : delay;
+    } catch (_) {
+      return fallback;
+    }
+  }
+
+  void defer(Duration delay) {
+    final until = clock().toUtc().add(delay);
+    if (_until == null || until.isAfter(_until!)) _until = until;
+  }
+}
+
+/// Shared across batches in one drain, including overlapping map refreshes.
+class MetarRetryBudget {
+  int remaining = 2;
+}
 
 class MetarRefreshResult {
   final Map<String, StationWeather> reports;
   final int failedBatches;
   final int totalBatches;
-  const MetarRefreshResult(this.reports, this.failedBatches, this.totalBatches);
+  final Set<String> deferred;
+  const MetarRefreshResult(this.reports, this.failedBatches, this.totalBatches,
+      {this.deferred = const {}});
 }
 
 /// Fetches independent station batches. A valid empty response removes old
@@ -18,18 +55,22 @@ Future<MetarRefreshResult> refreshMetars({
   required Future<http.Response> Function(Uri) request,
   void Function(Set<String>, Map<String, StationWeather>, bool)? onBatch,
   int batchSize = 50,
+  MetarCooldown? cooldown,
+  MetarRetryBudget? budget,
+  bool Function()? cancelled,
   Future<void> Function(Duration)? wait,
   Duration timeout = const Duration(seconds: 10),
 }) async {
   if (batchSize <= 0) throw ArgumentError.value(batchSize);
   final ids = stationIds.toSet().toList();
   final updated = Map<String, StationWeather>.from(previous);
-  // Bound extra time during an outage even with nationwide coverage.
-  var retriesLeft = 2;
-  var throttled = false;
+  final retries = budget ?? MetarRetryBudget();
+  final gate = cooldown ?? MetarCooldown(DateTime.now);
+  final sleep = wait ?? ((Duration d) => Future<void>.delayed(d));
   Future<http.Response> fetch(Uri url) async {
-    if (throttled) throw StateError('METAR service throttled');
     for (var attempt = 0; ; attempt++) {
+      if (cancelled?.call() == true) throw StateError('Refresh cancelled');
+      final canRetry = attempt == 0 && retries.remaining > 0;
       try {
         final response = await request(url).timeout(timeout);
         final code = response.statusCode;
@@ -38,36 +79,42 @@ Future<MetarRefreshResult> refreshMetars({
         }
         final hint = response.headers['retry-after'];
         if (hint != null) {
-          final seconds = int.tryParse(hint);
-          // Defer long or date-based instructions to a later refresh.
-          if (seconds == null || seconds < 0 || seconds > 5 ||
-              retriesLeft == 0 || attempt > 0) {
-            throttled = true;
+          final delay = gate.delayFor(hint);
+          if (!canRetry || delay > const Duration(seconds: 5)) {
+            gate.defer(delay);
             return response;
           }
-          retriesLeft--;
-          final delay = Duration(seconds: seconds == 0 ? 1 : seconds);
-          await (wait?.call(delay) ?? Future<void>.delayed(delay));
+          retries.remaining--;
+          await sleep(delay);
           continue;
         }
-        if (attempt > 0 || retriesLeft == 0) {
-          if (code == 429) throttled = true;
+        if (!canRetry) {
+          if (code == 429) gate.defer(const Duration(minutes: 1));
           return response;
         }
       } on TimeoutException {
-        if (attempt > 0 || retriesLeft == 0) rethrow;
+        if (!canRetry) rethrow;
       } on http.ClientException {
-        if (attempt > 0 || retriesLeft == 0) rethrow;
+        if (!canRetry) rethrow;
       }
-      final delay = Duration(seconds: 3 - retriesLeft);
-      retriesLeft--;
-      await (wait?.call(delay) ?? Future<void>.delayed(delay));
+      final delay = Duration(seconds: 3 - retries.remaining);
+      retries.remaining--;
+      await sleep(delay);
     }
   }
 
   var failed = 0;
   var total = 0;
+  final deferred = <String>{};
   for (var i = 0; i < ids.length; i += batchSize) {
+    if (gate.active || cancelled?.call() == true) {
+      deferred.addAll(ids.skip(i));
+      for (final id in deferred) {
+        final old = updated[id];
+        if (old != null) updated[id] = old.asCached();
+      }
+      break;
+    }
     total++;
     final batch = ids.skip(i).take(batchSize).toSet();
     var batchFailed = false;
@@ -110,7 +157,7 @@ Future<MetarRefreshResult> refreshMetars({
     }
     onBatch?.call(batch, updated, batchFailed);
   }
-  return MetarRefreshResult(updated, failed, total);
+  return MetarRefreshResult(updated, failed, total, deferred: deferred);
 }
 
 StationWeather parseMetar(String id, Map item) {
