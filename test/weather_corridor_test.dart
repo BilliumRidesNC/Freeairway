@@ -8,6 +8,7 @@ import 'package:freeairway/services/station_store.dart';
 import 'package:freeairway/services/weather_corridor.dart';
 import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
+import 'support/metar_fixture.dart';
 
 void main() {
   const bend = (id:'KBDN', pos:LatLng(44.09456,-121.20022));
@@ -51,10 +52,9 @@ void main() {
   });
 
   final time = DateTime.utc(2026,12,25,18);
-  http.Response report(String cat, int minute) => http.Response(jsonEncode([{
-    'icaoId':'KBDN','obsTime':time.add(Duration(minutes:minute)).toIso8601String(),
-    'rawOb':'KBDN $cat','fltCat':cat,
-  }]),200);
+  http.Response report(String cat, int minute) => http.Response(jsonEncode([
+    fixtureMetar('KBDN', time.add(Duration(minutes: minute)), category: cat),
+  ]), 200);
 
   test('automatic reuse, explicit change, cached failure and authoritative empty', () async {
     final replies = [report('VFR',-5),report('IFR',0),http.Response('',400),http.Response('',204)];
@@ -80,9 +80,14 @@ void main() {
     final store = StationStore((_) => ++calls==1 ? late.future :
         Future.value(report('IFR',0)), clock:()=>time);
     final first = store.refresh(['KBDN','KRDM']);
-    await store.refresh(['KBDN'],force:true);
+    // Invalidate the old generation and resume before its response arrives.
+    // A forced refresh within the same generation now shares pending work.
+    store.pause(true);
+    store.pause(false);
+    final resumed = store.refresh(['KBDN','KRDM'],force:true);
     late.complete(report('VFR',-10));
-    await first;
+    await Future.wait([first, resumed]);
+    expect(calls, 2);
     expect(store['KBDN']!.fltCat,'IFR');
     expect(store.missing('KRDM'),'No report returned');
     expect(store.busy,isFalse);

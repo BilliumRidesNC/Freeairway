@@ -54,7 +54,8 @@ class AlphaStatus {
   final DateTime? registry;
   final bool online, demo, packIssue, checking, routeError, saveError, tileError;
   final int installed, damaged, failedWx;
-  const AlphaStatus({required this.now,required this.nasr,required this.airspace,
+  final ({int targets, int added, int removed, int unresolved, int deferred})? wxScope;
+  const AlphaStatus({this.wxScope,required this.now,required this.nasr,required this.airspace,
     required this.charts,required this.registry,required this.online,required this.demo,
     required this.packIssue,required this.checking,required this.routeError,
     required this.saveError,required this.tileError,required this.installed,
@@ -78,5 +79,8 @@ class AlphaStatus {
     'Optional charts installed $installed • damaged $damaged',
     'Route restore error $routeError • save error $saveError',
     'Map tile failure $tileError • failed station requests $failedWx',
+    if (wxScope case final scope?)
+      'METAR targets ${scope.targets} • deferred ${scope.deferred} • last target change '
+      '+${scope.added} / -${scope.removed} • left failed or deferred ${scope.unresolved}',
   ].join('\n');
 }

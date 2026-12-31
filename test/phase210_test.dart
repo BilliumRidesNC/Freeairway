@@ -21,7 +21,7 @@ void main() {
 
   test('future UTC hours only, conversion, invalid units and terrain', () {
     final now = DateTime.utc(2026, 12, 25, 12, 30);
-    final units = {'geopotential_height_850hPa': 'm', 'temperature_850hPa': '°C',
+    final units = {'time': 'iso8601', 'geopotential_height_850hPa': 'm', 'temperature_850hPa': '°C',
       'wind_speed_850hPa': 'km/h', 'wind_direction_850hPa': '°'};
     final json = <String, dynamic>{
       'latitude': 36, 'longitude': -80, 'elevation': 250, 'utc_offset_seconds': 0,

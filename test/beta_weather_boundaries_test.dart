@@ -5,13 +5,14 @@ import 'package:freeairway/services/metar_service.dart';
 
 void main() {
   final now = DateTime.utc(2026, 12, 29, 12);
+  const broken = {'cover': 'BKN', 'base': 4000};
   StationWeather report(List<Object?> layers) => parseMetar('KHBI', {
         'obsTime': now.toIso8601String(),
-        'rawOb': 'SYNTHETIC',
+        'icaoId': 'KHBI',
+        'rawOb': 'METAR KHBI 291200Z 27012KT 10SM FEW025${layers.contains(broken) ? " BKN040" : ""} 02/M01 A2992',
         'clouds': layers,
       });
   const few = {'cover': 'FEW', 'base': 2500};
-  const broken = {'cover': 'BKN', 'base': 4000};
 
   test('incomplete layers cannot establish absence of a ceiling', () {
     for (final bad in [null, {}, {'cover': '???', 'base': 500}]) {

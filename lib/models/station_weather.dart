@@ -1,3 +1,23 @@
+// Keep the same strict clock rules for live observations and persisted snapshots.
+// DateTime.tryParse alone rolls malformed dates into the next month.
+DateTime? observationTime(Object? input) {
+  if (input is num && input.isFinite && input >= 0 && input < 253402300800 &&
+      input == input.truncate()) {
+    return DateTime.fromMillisecondsSinceEpoch(input.toInt() * 1000, isUtc: true);
+  }
+  if (input is! String) return null;
+  final parts = RegExp(
+      r'^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)(?::(\d\d)(?:\.\d+)?)?(?:Z|[+-](\d\d):?(\d\d))$')
+      .firstMatch(input);
+  if (parts == null) return null;
+  int field(int n) => int.parse(parts[n] ?? '0');
+  final day = DateTime.utc(field(1), field(2), field(3));
+  if (day.year != field(1) || day.month != field(2) || day.day != field(3) ||
+      field(4) > 23 || field(5) > 59 || field(6) > 59 ||
+      field(7) > 23 || field(8) > 59) return null;
+  return DateTime.tryParse(input)?.toUtc();
+}
+
 enum WxFreshness { current, cached, stale, unavailable, demo }
 
 class StationWeather {
@@ -25,6 +45,8 @@ class StationWeather {
     this.isCached = false,
   });
 
+  static const maxAge = Duration(minutes: 90);
+
   WxFreshness get freshness => freshnessAt(DateTime.now().toUtc());
 
   WxFreshness freshnessAt(DateTime now) {
@@ -32,7 +54,7 @@ class StationWeather {
     if (obsTime == null || (rawOb?.trim().isEmpty ?? true)) return WxFreshness.unavailable;
     final age = now.toUtc().difference(obsTime!);
     // Allow small clock-skew buffer (-5 min); reject far-future or >90m old
-    if (age >= const Duration(minutes: -5) && age <= const Duration(minutes: 90)) {
+    if (age >= const Duration(minutes: -5) && age <= maxAge) {
       return isCached ? WxFreshness.cached : WxFreshness.current;
     }
     return WxFreshness.stale;
@@ -46,8 +68,8 @@ class StationWeather {
 
   String get obsLabel {
     if (obsTime == null) return 'NO TIME';
-    final hh = obsTime!.hour.toString().padLeft(2, '0');
-    final mm = obsTime!.minute.toString().padLeft(2, '0');
+    final hh = obsTime!.toUtc().hour.toString().padLeft(2, '0');
+    final mm = obsTime!.toUtc().minute.toString().padLeft(2, '0');
     return '${hh}${mm}Z';
   }
 
@@ -72,7 +94,7 @@ class StationWeather {
         altimeter: j['altimeter'] as String?,
         visibility: j['visibility'] as String?,
         ceiling: j['ceiling'] as String?,
-        obsTime: j['obsTime'] != null ? DateTime.tryParse(j['obsTime'] as String)?.toUtc() : null,
+        obsTime: observationTime(j['obsTime']),
         isDemo: (j['isDemo'] as bool?) ?? false,
         isCached: (j['isCached'] as bool?) ?? false,
       );

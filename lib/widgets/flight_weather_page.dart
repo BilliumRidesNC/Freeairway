@@ -20,10 +20,12 @@ class FlightWeatherPage extends StatefulWidget {
   final bool online;
   final StationStore? store;
   final List<String> corridor;
+  final bool limitedCorridor;
   final Map<String, StationWeather> initial;
   final Future<bool> Function(Uri)? openExternal;
+  final Future<http.Response> Function(Uri)? request;
   const FlightWeatherPage({super.key, required this.waypoints,
-    required this.demo, required this.initial, this.online = true, this.store, this.corridor = const [], this.openExternal});
+    required this.demo, required this.initial, this.online = true, this.store, this.corridor = const [], this.limitedCorridor = false, this.openExternal, this.request});
   @override
   State<FlightWeatherPage> createState() => _FlightWeatherPageState();
 }
@@ -36,12 +38,15 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
   Map<String, TerminalForecast> _tafs = {};
   bool get _blocked => widget.demo || !widget.online;
   bool _busy = false, _queried = false;
+  Set<String> _rejected = const {};
   String? _error, _gfaError;
   DateTime? _lastRequest;
   late final Timer _timer;
   Set<String> get _eligible => widget.waypoints
       .map((w) => w.station).whereType<String>().where(isWeatherStation).toSet();
-  Set<String> get _observations => {..._eligible, ...widget.corridor};
+  Set<String> get _nearbyIds =>
+      widget.corridor.where(isWeatherStation).toSet().difference(_eligible);
+  Set<String> get _observations => {..._eligible, ..._nearbyIds};
   Set<String> get _requested => _eligible.take(30).toSet();
 
   @override
@@ -64,7 +69,7 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
   bool _cooldown(DateTime? stamp) => stamp != null &&
       DateTime.now().difference(stamp) < const Duration(minutes: 1);
   Future<http.Response> _request(Uri uri) =>
-      http.get(uri, headers: {'User-Agent': 'FreeAirway/0.5-alpha'});
+      widget.request?.call(uri) ?? http.get(uri, headers: {'User-Agent': 'FreeAirway/0.5-alpha'});
 
   Future<void> _refresh() async {
     if (_busy || _blocked || _observations.isEmpty || _cooldown(_lastRequest)) return;
@@ -74,17 +79,34 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
       _error = null;
     });
     try {
-      final errors = await _store.refresh(_observations, force:true);
+      await _store.refresh(_observations,
+          force: true, priority: _eligible);
+      if (!mounted) return;
+      if (_blocked || _store.paused || _store.coolingDown ||
+          _observations.any(_store.deferred)) {
+        setState(() {
+          _tafs = _tafs.map((key, value) => MapEntry(key, value.asCached()));
+          _queried = false;
+          _rejected = const {};
+          _error = _requested.isEmpty ? null :
+              'Forecast refresh deferred. Check cached report times.';
+        });
+        return;
+      }
       final tafs = await fetchTafs(_requested, _tafs, _request);
       if (!mounted) return;
       setState(() {
         _tafs = tafs.reports;
-        _queried = true;
-        if (errors > 0 || tafs.failed) {
-          _error = 'Refresh incomplete: '
-              '${errors > 0 ? "METAR request failed. " : ""}'
-              '${tafs.failed ? "TAF request failed. " : ""}'
-              'Retained reports are marked cached; verify independently.';
+        _rejected = tafs.rejected;
+        _queried = !tafs.failed || _rejected.isNotEmpty;
+        if (tafs.failed) {
+          _error = [
+            'Refresh incomplete.',
+            if (_rejected.isNotEmpty)
+              'Rejected TAFs: ${_rejected.length}.'
+            else 'TAF request failed.',
+            'Check the times of cached reports.',
+          ].join(' ');
         }
       });
     } finally {
@@ -116,31 +138,40 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
       TafStatus.notYetValid => 'Not yet valid',
       TafStatus.expired => 'Expired',
       TafStatus.unknown => 'Validity unknown',
-      TafStatus.cancelled => 'Cancelled / NIL',
+      TafStatus.cancelled => taf.nil ? 'NIL • No forecast issued' : 'Cancelled',
     };
-    return '${taf.cached ? "CACHED • " : ""}$label';
+    return [
+      if (taf.cached) 'CACHED',
+      if (taf.revision == 'AMD') 'Amended',
+      if (taf.revision == 'COR') 'Corrected',
+      label,
+      if (taf.statusAt(now) == TafStatus.validWindow &&
+          now.difference(taf.issued!) >= const Duration(hours: 6))
+        'Issued at least 6 hours ago. Check for updates.',
+    ].join(' • ');
   }
 
-  Widget _nearby() {
-    final route = _eligible;
-    final nearby = widget.corridor.where((id) => !route.contains(id)).toList();
+  Widget _nearby(DateTime now) {
+    final nearby = _nearbyIds;
     if (nearby.isEmpty) return const SizedBox.shrink();
-    final current = nearby.where((id) => _store[id]?.freshness == WxFreshness.current).length;
+    final current = nearby.where((id) => _store[id]?.freshnessAt(now) == WxFreshness.current).length;
     return ExpansionTile(
       title: const Text('Within 25 NM of route'),
       subtitle: Text('$current / ${nearby.length} additional stations current'),
       children: [
-        const Text('Both sides of mapped legs, including hidden states. Refresh includes these METARs. Station proximity does not establish airport suitability.'),
-        for (final id in nearby) _corridorRow(id),
+        Text(widget.limitedCorridor
+            ? 'Both sides of mapped legs in loaded regions only.'
+            : 'Both sides of mapped legs, including hidden states. Refresh includes these METARs. Station proximity does not establish airport suitability.'),
+        for (final id in nearby) _corridorRow(id, now),
       ],
     );
   }
 
-  Widget _corridorRow(String id) {
+  Widget _corridorRow(String id, DateTime now) {
     final wx = _store[id];
     final label = wx == null ? _store.missing(id) :
-        wx.freshness == WxFreshness.current ? wx.fltCat ?? 'CURRENT' :
-        wx.freshness.name.toUpperCase();
+        wx.freshnessAt(now) == WxFreshness.current ? wx.fltCat ?? 'CATEGORY UNAVAILABLE' :
+        wx.freshnessAt(now).name.toUpperCase();
     return ListTile(title: Text('$id • $label'),
         subtitle: wx == null ? null : Text('${_time(wx.obsTime)}  ${wx.rawOb ?? ""}'));
   }
@@ -166,18 +197,25 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
           const SizedBox(height: 8),
           Text('METAR • ${status.name.toUpperCase()}'
               '${status == WxFreshness.current && metar?.fltCat != null ? " • ${metar!.fltCat}" : ""}'),
+          if (status == WxFreshness.current && metar?.fltCat == null)
+            const Text('Category unavailable • Check the raw METAR.',
+                style: TextStyle(color: Colors.amberAccent)),
           if (metar != null && metar.rawOb != null) ...[
             Text('Observed: ${_time(metar.obsTime)}'),
             _raw(metar.rawOb!),
           ] else Text(_store.missing(id)),
           const Divider(),
           const Text('TAF • Terminal forecast'),
+          if (_rejected.contains(id))
+            const Text('TAF rejected. Verify the latest forecast independently.',
+                style: TextStyle(color: Colors.amberAccent)),
           if (taf != null) ...[
             Text(_tafLabel(taf, now), style: const TextStyle(color: Colors.amberAccent)),
             Text('Issued: ${_time(taf.issued)}'),
-            Text('Valid: ${_time(taf.from)} – ${_time(taf.until)}'),
+            if (taf.statusAt(now) != TafStatus.cancelled)
+              Text('Valid: ${_time(taf.from)} – ${_time(taf.until)}'),
             _raw(taf.raw),
-          ] else Text(_queried && _requested.contains(id)
+          ] else if (!_rejected.contains(id)) Text(_queried && _requested.contains(id)
               ? 'No forecast available from refresh.' : 'Not retrieved.'),
         ],
       ],
@@ -186,7 +224,7 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
 
   @override
   Widget build(BuildContext context) {
-    final now = DateTime.now().toUtc();
+    final now = _store.clock().toUtc();
     final current = _eligible.where((id) =>
         _report(id)?.freshnessAt(now) == WxFreshness.current).length;
     return Scaffold(
@@ -206,8 +244,13 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
           icon: const Icon(Icons.refresh),
           label: Text(_busy ? 'Retrieving…' : _cooldown(_lastRequest) ? 'Refresh (wait 60 sec)' : 'Refresh METARs & TAFs'),
         ),
+        if (!_busy && !widget.demo && _store.warning(_observations) != null)
+          Text(_store.warning(_observations)!, style: const TextStyle(color: Colors.amberAccent)),
         if (_error != null) Text(_error!, style: const TextStyle(color: Colors.amberAccent)),
-        if (widget.corridor.isNotEmpty && !widget.demo) _nearby(),
+        if (widget.limitedCorridor && !widget.demo)
+          const Text('National weather index unavailable. Corridor limited to loaded regions.',
+              style: TextStyle(color: Colors.amberAccent)),
+        if (widget.corridor.isNotEmpty && !widget.demo) _nearby(now),
         for (final waypoint in widget.waypoints) ...[
           _station(waypoint, now),
           if (!_blocked && waypoint.lat != null && waypoint.lon != null)

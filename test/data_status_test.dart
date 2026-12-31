@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:freeairway/models/database_currency.dart';
 import 'package:freeairway/models/station_weather.dart';
 import 'package:freeairway/services/metar_service.dart';
+import 'support/metar_fixture.dart';
 
 final clock = DateTime.utc(2026, 12, 21, 12);
 StationWeather wx(String id, {Duration age = Duration.zero}) => StationWeather(
@@ -14,7 +15,7 @@ StationWeather wx(String id, {Duration age = Duration.zero}) => StationWeather(
 );
 
 Map<String, dynamic> report(String id, DateTime time) => {
-  'icaoId': id, 'fltCat': 'VFR', 'rawOb': 'SYNTHETIC TEST METAR',
+  ...fixtureMetar(id, time),
   'obsTime': time.millisecondsSinceEpoch ~/ 1000,
 };
 
@@ -62,6 +63,7 @@ void main() {
   group('METAR refresh', () {
     test('a later failed batch preserves earlier success and marks cache', () async {
       final result = await refreshMetars(
+        cooldown: MetarCooldown(() => clock),
         stationIds: ['KAAA','KBBB'], batchSize: 1,
         previous: {'KAAA': wx('KAAA', age: const Duration(minutes: 10)), 'KBBB': wx('KBBB')},
         request: (uri) async {
@@ -79,6 +81,7 @@ void main() {
     });
     test('204 and omitted stations in a 200 clear previously cached weather', () async {
       final result = await refreshMetars(
+        cooldown: MetarCooldown(() => clock),
         stationIds: ['KAAA','KBBB'], batchSize: 1,
         previous: {'KAAA': wx('KAAA'), 'KBBB': wx('KBBB')},
         request: (uri) async => uri.queryParameters['ids'] == 'KAAA'
@@ -89,6 +92,7 @@ void main() {
     });
     test('malformed response retains cached observations', () async {
       final result = await refreshMetars(
+        cooldown: MetarCooldown(() => clock),
         stationIds: ['KAAA'], previous: {'KAAA': wx('KAAA')},
         request: (_) async => http.Response('{"error":"wrong shape"}', 200),
       );
@@ -97,6 +101,7 @@ void main() {
     });
     test('duplicate reports choose newest observation and ignore unrelated stations', () async {
       final result = await refreshMetars(
+        cooldown: MetarCooldown(() => clock),
         stationIds: ['KAAA'], previous: {},
         request: (_) async => http.Response(jsonEncode([
           report('KAAA', clock),
@@ -109,6 +114,8 @@ void main() {
     });
     test('lowest ceiling selected even if layers out of order', () {
       final data = report('KAAA', clock)
+        ..['rawOb'] = 'METAR KAAA 211200Z 27012KT 10SM BKN012 OVC050 02/M01 A2992'
+        ..['fltCat'] = 'MVFR'
         ..['clouds'] = [
           {'cover': 'OVC', 'base': 5000},
           {'cover': 'BKN', 'base': 1200},
