@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:freeairway/main.dart' hide main;
+import 'package:freeairway/models/airport_visibility.dart';
 
 void main() {
   late Map<String, String> index, aliases;
@@ -79,7 +80,7 @@ void main() {
         child: const Text('Search'),
       ),
     ))));
-    for (final label in ['Cancel', 'FACILITY • KGSO', 'NAVAID • GSO']) {
+    for (final label in ['Cancel', 'AIRPORT • KGSO', 'NAVAID • GSO']) {
       await tester.tap(find.text('Search'));
       await tester.pumpAndSettle();
       expect(find.textContaining('OPERATIONAL RESTRICTED'), findsOneWidget);
@@ -97,6 +98,27 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: WaypointDetails(w))));
     expect(find.textContaining('NON-PUBLIC'), findsOneWidget);
     expect(find.textContaining('MHz'), findsNothing);
+  });
+
+  test('mixed surfaces and marker filters retain route and search identity', () async {
+    final mixed = catalog['KHDL']!;
+    final partial = catalog['F82']!;
+    expect(mixed.surfaces, containsAll(['ASPH', 'TURF']));
+    expect(mixed.airportType, AirportType.publicPaved);
+    expect(partial.airportType, AirportType.unknown);
+    final filter = AirportVisibility([AirportType.publicPaved]);
+    bool visible(Waypoint w, {bool keep = false}) => filter.shows(
+      type: w.airportType, isVor: w.isVor, protected: keep, routeOnly: false);
+    expect(visible(mixed), isTrue);
+    expect(visible(partial), isFalse);
+    expect(visible(partial, keep: true), isTrue);
+    expect(await exactWaypointMatches('F82', index, aliases, const [], hidden), [partial]);
+  });
+
+  testWidgets('multiple surfaces do not imply the maximum length is all paved', (tester) async {
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: WaypointDetails(catalog['KHDL']!))));
+    expect(find.textContaining('ASPH, TURF'), findsOneWidget);
+    expect(find.textContaining('across all surfaces'), findsOneWidget);
   });
 
   testWidgets('airport data fits narrow screens and explicitly names omitted service', (tester) async {

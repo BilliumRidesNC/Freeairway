@@ -46,9 +46,15 @@ class WaypointChoices extends StatelessWidget {
               itemCount: points.length,
               itemBuilder: (context, i) {
                 final w = points[i];
+                final kind = w.isVor ? 'NAVAID' : switch (w.airportType) {
+                  AirportType.heliport => 'HELIPORT',
+                  AirportType.seaplane => 'SEAPLANE BASE',
+                  AirportType.unknown || AirportType.military => 'FACILITY',
+                  _ => 'AIRPORT',
+                };
                 return ListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: Text('${w.isVor ? "NAVAID" : "FACILITY"} • ${w.id} — ${w.name}'),
+                  title: Text('$kind • ${w.id} — ${w.name}'),
                   subtitle: Text([
                     w.city,
                     if (w.isVor) w.navLabel else w.airportType.label,
