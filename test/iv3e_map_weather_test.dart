@@ -127,6 +127,25 @@ void main() {
     expect(store.missing('KATL'),'No report returned');
   });
 
+  test('cooldown deferrals leaving scope are counted without a retry', () async {
+    var calls = 0;
+    final store = StationStore((uri) async {
+      calls++;
+      return http.Response('',429,headers:{'retry-after':'120'});
+    }, clock:() => _now);
+    addTearDown(store.dispose);
+    final ids = List.generate(60,_id);
+    await store.refresh(ids,viewport:true);
+    expect(store.scope.deferred,10);
+    await store.refresh([ids.first],viewport:true,force:true);
+    expect(store.scope.removed,59);
+    expect(store.scope.unresolved,59);
+    expect(store.scope.deferred,1);
+    expect(store.attempted(ids.last),isFalse);
+    expect(store.failed(ids.first),isTrue);
+    expect(calls,1);
+  });
+
   test('route edits and undo recompute only the mapped finite segments', () {
     const a = LatLng(35,-81), b = LatLng(37,-80), c = LatLng(35,-79);
     const stations = [
@@ -176,8 +195,14 @@ void main() {
     final original = open();
     await original.load(resolve);
     final points = await resolve(['KDLS','KLMT']);
-    await original.save(points, null);
+    final snapshot = RouteSnapshot(savedAt:_now,waypointIds:['KDLS','KLMT'],
+        ktas:120,gph:12,totalNm:distNm(points.first.pos,points.last.pos),
+        totalFuel:null,wxByStation:{
+          'KDLS':StationWeather(stationId:'KDLS',obsTime:_now,rawOb:'SAVED',fltCat:'IFR'),
+        });
+    await original.save(points, snapshot);
     final restored = await open().load(resolve);
+    expect(restored.snapshot!.wxByStation['KDLS']!.fltCat,'IFR');
     final path = restored.points.map((w) => w.pos).toList();
     final corridor = corridorStations(path, stations);
     expect(corridor, containsAll(['KBDN','KRDM']));
@@ -199,9 +224,17 @@ void main() {
       return store;
     }
     for (final store in [session(),session()]) {
+      store.pause(true);
+      final before = packsSent.length;
+      await store.refresh(targets,viewport:true);
+      expect(packsSent.length,before);
+      expect(store['KDLS'],isNull);
+      store.pause(false);
       expect(store['KBDN'],isNull);
       expect(store.attempted('KRDM'),isFalse);
       expect(await store.refresh(targets,viewport:true),0);
+      expect(store['KDLS']!.fltCat,'VFR');
+      expect(restored.snapshot!.wxByStation['KDLS']!.fltCat,'IFR');
       for (final id in ['KBDN','KRDM']) {
         expect(store[id]!.freshnessAt(_now),WxFreshness.current);
         expect(store[id]!.stationId,id);

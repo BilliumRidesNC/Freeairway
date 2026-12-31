@@ -45,6 +45,8 @@ class StationWeather {
     this.isCached = false,
   });
 
+  static const maxAge = Duration(minutes: 90);
+
   WxFreshness get freshness => freshnessAt(DateTime.now().toUtc());
 
   WxFreshness freshnessAt(DateTime now) {
@@ -52,7 +54,7 @@ class StationWeather {
     if (obsTime == null || (rawOb?.trim().isEmpty ?? true)) return WxFreshness.unavailable;
     final age = now.toUtc().difference(obsTime!);
     // Allow small clock-skew buffer (-5 min); reject far-future or >90m old
-    if (age >= const Duration(minutes: -5) && age <= const Duration(minutes: 90)) {
+    if (age >= const Duration(minutes: -5) && age <= maxAge) {
       return isCached ? WxFreshness.cached : WxFreshness.current;
     }
     return WxFreshness.stale;

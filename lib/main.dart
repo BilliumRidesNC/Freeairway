@@ -667,7 +667,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     setState(() {
       _databaseLoading = false;
       _activeWaypoints = loaded;
-      if (_nationalWx.isEmpty) _wxRoute = const [];
+      if (_nationalWx.isEmpty) {
+        _wxRoute = const [];
+        _corridor = const [];
+      }
       _databaseLoadIssue = loaded.isEmpty
           ? 'FAA packs unavailable • No discovery data'
           : failures.isNotEmpty ? 'FAA packs unavailable: ${failures.join(", ")}' : null;

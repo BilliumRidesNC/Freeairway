@@ -151,10 +151,10 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
     ].join(' • ');
   }
 
-  Widget _nearby() {
+  Widget _nearby(DateTime now) {
     final nearby = _nearbyIds;
     if (nearby.isEmpty) return const SizedBox.shrink();
-    final current = nearby.where((id) => _store[id]?.freshness == WxFreshness.current).length;
+    final current = nearby.where((id) => _store[id]?.freshnessAt(now) == WxFreshness.current).length;
     return ExpansionTile(
       title: const Text('Within 25 NM of route'),
       subtitle: Text('$current / ${nearby.length} additional stations current'),
@@ -162,16 +162,16 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
         Text(widget.limitedCorridor
             ? 'Both sides of mapped legs in loaded regions only.'
             : 'Both sides of mapped legs, including hidden states. Refresh includes these METARs. Station proximity does not establish airport suitability.'),
-        for (final id in nearby) _corridorRow(id),
+        for (final id in nearby) _corridorRow(id, now),
       ],
     );
   }
 
-  Widget _corridorRow(String id) {
+  Widget _corridorRow(String id, DateTime now) {
     final wx = _store[id];
     final label = wx == null ? _store.missing(id) :
-        wx.freshness == WxFreshness.current ? wx.fltCat ?? 'CATEGORY UNAVAILABLE' :
-        wx.freshness.name.toUpperCase();
+        wx.freshnessAt(now) == WxFreshness.current ? wx.fltCat ?? 'CATEGORY UNAVAILABLE' :
+        wx.freshnessAt(now).name.toUpperCase();
     return ListTile(title: Text('$id • $label'),
         subtitle: wx == null ? null : Text('${_time(wx.obsTime)}  ${wx.rawOb ?? ""}'));
   }
@@ -224,7 +224,7 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
 
   @override
   Widget build(BuildContext context) {
-    final now = DateTime.now().toUtc();
+    final now = _store.clock().toUtc();
     final current = _eligible.where((id) =>
         _report(id)?.freshnessAt(now) == WxFreshness.current).length;
     return Scaffold(
@@ -250,7 +250,7 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
         if (widget.limitedCorridor && !widget.demo)
           const Text('National weather index unavailable. Corridor limited to loaded regions.',
               style: TextStyle(color: Colors.amberAccent)),
-        if (widget.corridor.isNotEmpty && !widget.demo) _nearby(),
+        if (widget.corridor.isNotEmpty && !widget.demo) _nearby(now),
         for (final waypoint in widget.waypoints) ...[
           _station(waypoint, now),
           if (!_blocked && waypoint.lat != null && waypoint.lon != null)

@@ -10,6 +10,36 @@ import 'package:http/http.dart' as http;
 import 'support/metar_fixture.dart';
 
 void main() {
+  testWidgets('map listener and route details expire together without a second request', (tester) async {
+    final observed = DateTime.utc(2026,12,31,12);
+    var now = observed.add(const Duration(minutes:90));
+    var calls = 0, notifications = 0;
+    final store = StationStore((_) async {
+      calls++;
+      return http.Response(jsonEncode([
+        fixtureMetar('KBDN',observed),fixtureMetar('KRDM',observed),
+      ]),200);
+    }, clock: () => now);
+    store.addListener(() { notifications++; });
+    await store.refresh(['KBDN','KRDM'],viewport:true);
+    await tester.pumpWidget(MaterialApp(home: FlightWeatherPage(
+      store:store,initial:const {},demo:false,
+      waypoints:const [WeatherWaypoint('KBDN','KBDN')],corridor:const ['KRDM'],
+    )));
+    expect(find.text('METAR • CURRENT • VFR'),findsOneWidget);
+    expect(find.text('1 / 1 additional stations current'),findsOneWidget);
+    final before = notifications;
+    now = now.add(const Duration(milliseconds: 1));
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(notifications,before + 1);
+    expect(find.text('METAR • STALE'),findsOneWidget);
+    expect(find.text('0 / 1 additional stations current'),findsOneWidget);
+    expect(store['KBDN']!.obsTime,observed);
+    expect(calls,1);
+    await tester.pumpWidget(const SizedBox());
+    store.dispose();
+  });
+
   testWidgets('limited coverage is visible even with zero nearby stations', (tester) async {
     await tester.pumpWidget(const MaterialApp(home: FlightWeatherPage(
       initial:{},demo:false,limitedCorridor:true,

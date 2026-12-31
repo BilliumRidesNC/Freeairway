@@ -19,6 +19,43 @@ class StationStore extends ChangeNotifier {
       : clock = clock ?? DateTime.now,
         _wait = wait ?? ((d) => Future<void>.delayed(d));
 
+  Timer? _expiry;
+
+  // Repaint map and weather detail together after the inclusive age cutoff.
+  // This is a presentation change only. No request or timestamp is updated.
+  void _scheduleExpiry() {
+    _expiry?.cancel();
+    if (_closed || !hasListeners) return;
+    final now = clock().toUtc();
+    DateTime? earliest;
+    for (final report in _reports.values) {
+      final time = report.obsTime;
+      if (time == null) continue;
+      final end = time.add(StationWeather.maxAge);
+      if (!end.isBefore(now) && (earliest == null || end.isBefore(earliest))) {
+        earliest = end;
+      }
+    }
+    if (earliest == null) return;
+    _expiry = Timer(earliest.difference(now) + const Duration(milliseconds: 1), () {
+      if (_closed) return;
+      notifyListeners();
+      _scheduleExpiry();
+    });
+  }
+
+  @override
+  void addListener(VoidCallback listener) {
+    super.addListener(listener);
+    if (_expiry?.isActive != true) _scheduleExpiry();
+  }
+
+  @override
+  void removeListener(VoidCallback listener) {
+    super.removeListener(listener);
+    if (!hasListeners) _expiry?.cancel();
+  }
+
   final _reports = <String, StationWeather>{};
   final _checked = <String, DateTime>{};
   final _failed = <String>{};
@@ -217,6 +254,7 @@ class StationStore extends ChangeNotifier {
           }
           _pending.remove(id)!.complete(failed ? batchToken : null);
         }
+        _scheduleExpiry();
         notifyListeners();
       }
     } finally {
@@ -253,6 +291,7 @@ class StationStore extends ChangeNotifier {
   @override
   void dispose() {
     _closed = true;
+    _expiry?.cancel();
     pause(true);
     super.dispose();
   }
