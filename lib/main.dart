@@ -44,6 +44,7 @@ import 'widgets/flight_weather_page.dart';
 import 'widgets/airspace_layer_controls.dart';
 
 part 'services/saved_route.dart';
+part 'widgets/waypoint_details.dart';
 
 void main() => runApp(const FreeAirwayApp());
 
@@ -89,6 +90,16 @@ class Waypoint {
   final String? runway;
   final String? freq;
   final String? elev;
+  final String? faaId;
+  final List<String> surfaces, omittedServices;
+  final String? navStatus, publicUse, restrictionFlag;
+
+  bool get canAdd => !isVor || publicUse == 'Y';
+  String get navLabel => [
+    if (!canAdd) publicUse == 'N' ? 'NON-PUBLIC' : 'PUBLIC USE UNKNOWN',
+    navStatus == null || navStatus!.isEmpty ? 'STATUS UNKNOWN' : navStatus!,
+    if (restrictionFlag == 'Y') 'Restriction flag set',
+  ].join(' • ');
 
   const Waypoint({
     required this.id,
@@ -101,6 +112,12 @@ class Waypoint {
     this.runway,
     this.freq,
     this.elev,
+    this.faaId,
+    this.surfaces = const [],
+    this.omittedServices = const [],
+    this.navStatus,
+    this.publicUse,
+    this.restrictionFlag,
   });
 
   String get weatherId => wxStationId ?? id;
@@ -116,6 +133,12 @@ class Waypoint {
         runway: j['runway'] as String?,
         freq: j['freq'] as String?,
         elev: j['elev'] as String?,
+        faaId: j['faaId'] as String?,
+        surfaces: List<String>.from(j['surfaces'] as List? ?? const []),
+        omittedServices: List<String>.from(j['omittedServices'] as List? ?? const []),
+        navStatus: j['navStatus'] as String?,
+        publicUse: j['publicUse'] as String?,
+        restrictionFlag: j['restrictionFlag'] as String?,
       );
 }
 
@@ -291,6 +314,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   List<String> _corridor = const [];
   Set<String> get _wxTargets => _liveWx.mapTargets;
   Map<String, String> _stateById = const {};
+  Map<String, String> _airportByLocalId = const {};
   int _searchGeneration = 0;
   List<RegionPack> _availablePacks = [];
   RegionSelection _selection = RegionSelection.restore(const [], const []);
@@ -594,6 +618,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           .toList();
       final cycle = decoded['cycle'] as String?;
       final index = Map<String, String>.from(decoded['stateById'] as Map);
+      final aliases = Map<String, String>.from(decoded['airportByLocalId'] as Map);
+      if (aliases.isEmpty || aliases.entries.any((e) =>
+          e.key.isEmpty || e.key == e.value || !index.containsKey(e.value))) {
+        throw const FormatException('Invalid airport identifier index');
+      }
       final states = packs.map((p) => p.state).toSet();
       if (databaseCurrency(cycle, DateTime.now()) == DatabaseCurrency.unknown ||
           packs.isEmpty || states.length != packs.length || index.isEmpty ||
@@ -609,6 +638,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         _nasrCycle = cycle;
         _availablePacks = packs;
         _stateById = index;
+        _airportByLocalId = aliases;
         _selection = RegionSelection.restore(packs.map((p) => p.state), savedStates ?? const []);
       });
       await _reloadActivePacks();
@@ -634,6 +664,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final ids = items.map((w) => w.id).toSet();
     if (items.length != pack.count || ids.length != items.length ||
         items.any((w) => w.id.trim().isEmpty || _stateById[w.id] != pack.state ||
+            (w.faaId != null && _airportByLocalId[w.faaId] != w.id) ||
             !validPosition(w.pos))) {
       throw const FormatException('Regional pack data mismatch');
     }
@@ -815,6 +846,16 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
   void _addWaypointSafely(Waypoint w, {bool showSnack = false}) {
     if (!_canEditRoute()) return;
+    if (!w.canAdd) {
+      setState(() {
+        _selected = w;
+        _activeTab = _SheetTab.airport;
+        _sheetExpanded = true;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${w.id} • ${w.navLabel}. Route unchanged.')));
+      return;
+    }
     if (_route.isNotEmpty && _route.last.id == w.id) return;
     final insertIndex = _route.length;
     setState(() => _route.add(w));
@@ -1158,104 +1199,49 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final q = raw.trim().toLowerCase();
     if (q.isEmpty) return;
 
-    final exact = _activeWaypoints.where((w) => w.id.toLowerCase() == q).toList();
-    final state = _stateById[q.toUpperCase()];
-    if (exact.isEmpty && state != null) {
-      // Load just the matching pack without enabling its markers or weather.
-      try {
-        final pack = _availablePacks.singleWhere((p) => p.state == state);
-        final points = await _readRegionPack(pack);
-        exact.add(points.singleWhere((w) => w.id == q.toUpperCase()));
-      } catch (_) {
-        if (mounted && generation == _searchGeneration && _searchCtrl.text == raw) {
-          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text('Could not verify $state waypoint data. Route unchanged.')));
-        }
-        return;
+    bool current() => mounted && generation == _searchGeneration && _searchCtrl.text == raw;
+    List<Waypoint> matches;
+    try {
+      matches = await exactWaypointMatches(q, _stateById, _airportByLocalId,
+          _activeWaypoints, (ids) => loadRoutePoints(ids, _availablePacks, _stateById, _readRegionPack));
+    } catch (_) {
+      if (current()) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Could not verify every match. Route unchanged.')));
       }
-      if (!mounted || generation != _searchGeneration || _searchCtrl.text != raw) return;
-    }
-    if (exact.isNotEmpty) {
-      setState(() {
-        _selected = exact.first;
-        _activeTab = _SheetTab.route;
-      });
-      _addWaypointSafely(exact.first, showSnack: true);
-      _searchCtrl.clear();
       return;
     }
-
-    final matches = _activeWaypoints
-        .where((w) =>
-            w.id.toLowerCase().contains(q) ||
-            w.city.toLowerCase().contains(q) ||
-            w.name.toLowerCase().contains(q))
-        .toList();
-
-    if (matches.length == 1) {
-      setState(() {
-        _selected = matches.first;
-        _activeTab = _SheetTab.route;
-      });
-      _addWaypointSafely(matches.first, showSnack: true);
-      _searchCtrl.clear();
-    } else if (matches.length > 1) {
-      showModalBottomSheet(
-        context: context,
-        backgroundColor: const Color(0xFF101820),
-        builder: (_) => SafeArea(
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxHeight: MediaQuery.of(context).size.height * 0.55,
-            ),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '${matches.length} MATCHES FOR "${raw.trim().toUpperCase()}"',
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white54),
-                  ),
-                  const SizedBox(height: 8),
-                  Expanded(
-                    child: ListView.builder(
-                      itemCount: matches.length,
-                      itemBuilder: (_, idx) {
-                        final w = matches[idx];
-                        return ListTile(
-                          leading: _catPill(w),
-                          title: Text('${w.id} — ${w.name}',
-                              style: const TextStyle(fontWeight: FontWeight.bold)),
-                          subtitle: Text(w.city),
-                          onTap: () {
-                            Navigator.pop(context);
-                            setState(() {
-                              _selected = w;
-                              _activeTab = _SheetTab.route;
-                            });
-                            _addWaypointSafely(w, showSnack: true);
-                            _searchCtrl.clear();
-                          },
-                        );
-                      },
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      );
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('No waypoint found for "$raw"'),
-          duration: const Duration(seconds: 2),
-        ),
-      );
+    if (!mounted || !current()) return;
+    if (matches.isEmpty) {
+      matches = _activeWaypoints.where((w) =>
+          w.id.toLowerCase().contains(q) ||
+          w.city.toLowerCase().contains(q) ||
+          w.name.toLowerCase().contains(q)).toList();
     }
+    if (matches.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('No waypoint found for "$raw"'),
+        duration: const Duration(seconds: 2),
+      ));
+      return;
+    }
+    final selected = matches.length == 1 ? matches.single :
+        await showModalBottomSheet<Waypoint>(
+          context: context,
+          isScrollControlled: true,
+          backgroundColor: const Color(0xFF101820),
+          builder: (context) => ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.7),
+            child: WaypointChoices(q.toUpperCase(), matches),
+          ),
+        );
+    if (!mounted || !current() || selected == null) return;
+    setState(() {
+      _selected = selected;
+      _activeTab = _SheetTab.route;
+    });
+    _addWaypointSafely(selected, showSnack: true);
+    _searchCtrl.clear();
   }
 
   Widget _floatingControl({
@@ -1460,8 +1446,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                     child: GestureDetector(
                       onTap: () {
                         if (_tapToAdd) {
-                          _addWaypointSafely(w, showSnack: true);
                           setState(() => _activeTab = _SheetTab.route);
+                          _addWaypointSafely(w, showSnack: true);
                         } else {
                           setState(() {
                             _selected = w;
@@ -1980,7 +1966,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             leading: _catPill(_route[i]),
             title: Text('${_route[i].id} — ${_route[i].name}',
                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-            subtitle: Text(_route[i].city, style: const TextStyle(fontSize: 11)),
+            subtitle: Text(_route[i].isVor
+                ? '${_route[i].city} • ${_route[i].navLabel}' : _route[i].city,
+                style: TextStyle(fontSize: 11, color: _route[i].isVor ? Colors.amberAccent : null)),
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -2546,6 +2534,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         ),
         const SizedBox(height: 2),
         Text('${w.name} • ${w.city}', style: const TextStyle(color: Colors.white70, fontSize: 12.5)),
+        WaypointDetails(w),
         if (!w.isVor) ...[
           Text('Marker category: ${w.airportType.label} • Not runway suitability or access permission',
             style: const TextStyle(fontSize: 11, color: Colors.white70)),
@@ -2586,16 +2575,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
               _stat('ALTIMETER', wx.altimeter ?? 'N/A'),
               _stat('VIS', wx.visibility ?? 'N/A'),
               _stat('CEILING', wx.ceiling ?? 'N/A'),
-              _stat('RWY', w.runway ?? 'N/A'),
-              _stat('FREQ', w.freq ?? 'N/A'),
             ],
           ),
-        ] else ...[
-          const SizedBox(height: 8),
-          _stat('FREQUENCY', w.freq ?? 'N/A'),
         ],
         const SizedBox(height: 10),
-        SizedBox(
+        if (w.canAdd) SizedBox(
           width: double.infinity,
           child: ElevatedButton(
             onPressed: () {

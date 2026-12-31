@@ -49,7 +49,7 @@ def unpack(read, cycle):
             if point["id"] in records:
                 raise ValueError(f"Duplicate packaged ID {point['id']}")
             records[point["id"]] = region, point
-    return records
+    return records, manifest.get('airportByLocalId', {})
 
 
 def feet(label, suffix):
@@ -63,10 +63,10 @@ def feet(label, suffix):
 def compare(catalog, folder):
     lock = json.loads(Path("docs/phase211-regional-lock.json").read_text())
     if catalog.is_dir():
-        records = unpack(lambda name: json.loads((catalog / name).read_bytes()), lock["cycle"])
+        records, packaged_aliases = unpack(lambda name: json.loads((catalog / name).read_bytes()), lock["cycle"])
     else:
         with ZipFile(catalog) as apk:
-            records = unpack(lambda name: json.loads(apk.read("assets/flutter_assets/assets/data/" + name)),
+            records, packaged_aliases = unpack(lambda name: json.loads(apk.read("assets/flutter_assets/assets/data/" + name)),
                              lock["cycle"])
 
     lengths = defaultdict(list)
@@ -91,7 +91,7 @@ def compare(catalog, folder):
 
     errors = Counter()
     seen = set()
-    aliases = set()
+    aliases = {}
     counts = Counter()
 
     def expect(code, field, valid):
@@ -124,7 +124,12 @@ def compare(catalog, folder):
         if point is None:
             continue
         if code != row["ARPT_ID"]:
-            aliases.add(row["ARPT_ID"])
+            if row["ARPT_ID"] in aliases:
+                raise ValueError("Duplicate local FAA airport ID")
+            aliases[row["ARPT_ID"]] = code
+            expect(code, "local ID", point.get("faaId") == row["ARPT_ID"])
+        else:
+            expect(code, "spurious local ID", not point.get("faaId"))
         expect(code, "weather ID", point["wxStationId"] == (row["ICAO_ID"] or None))
         elevation = Decimal(row["ELEV"]) if row["ELEV"] else None
         expect(code, "elevation", feet(point["elev"], " ft") == elevation)
@@ -141,7 +146,20 @@ def compare(catalog, folder):
             if values:
                 expected.append(label + " " + "/".join(f"{v:.3f}" for v in values) + " MHz")
         expect(code, "labeled radio", point["freq"] == ("; ".join(expected) or None))
+        omitted = sorted({service for service, _ in outside[key]})
+        expect(code, "omitted radio services", point.get("omittedServices", []) == omitted)
+        expect(code, "surface codes", point.get("surfaces") == sorted(surfaces[site]))
         category = point["airportType"]
+        # Independently check the eligibility of each positive display claim.
+        if category == "publicPaved":
+            paved = {"ASPH", "CONC", "ASPH-CONC", "CONC-ASPH"}
+            expect(code, "paving evidence", bool(surfaces[site] & paved))
+        owner = row["OWNERSHIP_TYPE_CODE"]
+        if owner in {"MA", "MN", "MR", "CG"}:
+            joint = row["JOINT_USE_FLAG"] == "Y" and row["FACILITY_USE_CODE"] == "PU"
+            expect(code, "military access", (category == "military") == (not joint))
+        elif site[1] in {"C", "H"}:
+            expect(code, "special facility", category == {"C": "seaplane", "H": "heliport"}[site[1]])
         if category in {"publicPaved", "publicUnpaved"}:
             expect(code, "public access label", row["FACILITY_USE_CODE"] == "PU" and site[1] == "A")
             if category == "publicUnpaved":
@@ -150,6 +168,8 @@ def compare(catalog, folder):
         if category == "privateUse":
             expect(code, "private access label", row["FACILITY_USE_CODE"] == "PR")
 
+    expect("manifest", "FAA local ID index", aliases == packaged_aliases)
+    counts["airport aliases"] = len(aliases)
     for row in source(folder, lock, "NAV", "NAV_BASE"):
         if (row["STATE_CODE"] not in REGIONS or row["NAV_STATUS"] == "SHUTDOWN"
                 or row["NAV_TYPE"] not in {"VOR", "VORTAC", "VOR/DME"}):
@@ -161,6 +181,9 @@ def compare(catalog, folder):
             continue
         expect(code, "navaid class", point["name"].endswith(" " + row["NAV_TYPE"]))
         expect(code, "navaid frequency", point["freq"] == (row["FREQ"] or None))
+        for column, field in [("PUBLIC_USE_FLAG", "publicUse"), ("NAV_STATUS", "navStatus"),
+                              ("RESTRICTION_FLAG", "restrictionFlag")]:
+            expect(code, field, point.get(field) == row[column])
         counts["identifier overlaps"] += int(code in aliases)
         if row["PUBLIC_USE_FLAG"] != "Y":
             counts["navaids without public-use flag Y"] += 1

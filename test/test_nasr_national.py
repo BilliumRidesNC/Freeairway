@@ -34,6 +34,26 @@ class NationalTest(unittest.TestCase):
         self.assertEqual(index["PHNL"], "HI")
         self.assertEqual(index["NAVAK"], "AK")
 
+    def test_alias_can_share_navaid_id_without_replacing_it(self):
+        path = self.root / "AK"
+        data = json.loads(path.read_text())
+        data["waypoints"][0]["faaId"] = "NAVHI"
+        path.write_text(json.dumps(data))
+        index_catalog(self.root, self.lock)
+        manifest = json.loads(self.manifest.read_text())
+        self.assertEqual(manifest["airportByLocalId"]["NAVHI"], "PANC")
+        self.assertEqual(manifest["stateById"]["NAVHI"], "HI")
+        self.assertEqual(manifest["stateById"]["PANC"], "AK")
+
+    def test_duplicate_airport_alias_rejected(self):
+        for state in ("AK", "HI"):
+            path = self.root / state
+            data = json.loads(path.read_text())
+            data["waypoints"][0]["faaId"] = "AAA"
+            path.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, "airport identifier"):
+            index_catalog(self.root, self.lock)
+
     def test_missing_state(self):
         self.packs.pop()
         self.save()

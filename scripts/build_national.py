@@ -22,6 +22,7 @@ def index_catalog(output, lock):
     if manifest["cycle"] != lock["cycle"] or [p["state"] for p in packs] != STATES:
         raise ValueError("Expected all 50 states and DC for the pinned cycle")
     index = {}
+    local_airports = {}
     stations = {}
     for pack in packs:
         state = pack["state"]
@@ -41,6 +42,11 @@ def index_catalog(output, lock):
             if not code or code in index or code != code.strip().upper():
                 raise ValueError(f"Invalid or ambiguous identifier {code}")
             index[code] = state
+            if not r["isVor"]:
+                lid = r.get("faaId", code)
+                if not lid or lid.strip().upper() != lid or lid in local_airports:
+                    raise ValueError(f"Invalid or duplicate airport identifier {lid}")
+                local_airports[lid] = code
             station = r.get("wxStationId") or code
             if not r["isVor"] and re.fullmatch("[A-Z]{4}", station):
                 stations.setdefault(station, [r["lat"], r["lon"]])
@@ -49,6 +55,8 @@ def index_catalog(output, lock):
     nav = sum(p["navaids"] for p in packs)
     if not nav or nav <= sum(p["navaids"] for p in lock["counts"].values()):
         raise ValueError("No expansion of VOR coverage")
+    # Only search uses aliases. Persistence always uses the canonical ID.
+    manifest["airportByLocalId"] = {lid: code for lid, code in local_airports.items() if lid != code}
     manifest["stateById"] = index
     manifest["weatherStations"] = stations
     path.write_text(json.dumps(manifest, separators=(",", ":")))
