@@ -5,6 +5,24 @@ import 'flight_weather_service.dart';
 
 typedef StationPoint = ({String id, LatLng pos});
 
+/// A damaged optional index must not prevent saved routes from loading.
+/// Empty signals the explicit, limited loaded-region fallback.
+List<StationPoint> weatherStationIndex(Object? data) {
+  if (data is! Map) return const [];
+  final stations = <StationPoint>[];
+  for (final entry in data.entries) {
+    final id = entry.key, coords = entry.value;
+    if (id is! String || !isWeatherStation(id) || coords is! List ||
+        coords.length != 2 || coords[0] is! num || coords[1] is! num) {
+      return const [];
+    }
+    final p = LatLng((coords[0] as num).toDouble(), (coords[1] as num).toDouble());
+    if (!validPosition(p)) return const [];
+    stations.add((id:id, pos:p));
+  }
+  return stations;
+}
+
 const _rad = math.pi / 180;
 double _wrap(double degrees) => (degrees + 180) % 360 - 180;
 double _y(double lat) => math.log(math.tan(math.pi / 4 +

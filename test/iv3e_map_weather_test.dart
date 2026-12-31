@@ -5,6 +5,7 @@ import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:freeairway/main.dart';
+import 'package:freeairway/models/airport_visibility.dart';
 import 'package:freeairway/models/navigation.dart';
 import 'package:freeairway/models/station_weather.dart';
 import 'package:freeairway/services/station_store.dart';
@@ -70,14 +71,99 @@ void main() {
     }
   });
 
+  test('Atlanta pan keeps route, selection and hidden corridor outside the 300 slots', () async {
+    final manifest = jsonDecode(File('assets/data/manifest.json').readAsStringSync());
+    final stations = weatherStationIndex(manifest['weatherStations']);
+    final atl = stations.singleWhere((s) => s.id == 'KATL').pos;
+    final pdk = stations.singleWhere((s) => s.id == 'KPDK').pos;
+    List<String> targets(LatLng center) => weatherTargets(
+      route:['KDLS','KLMT'],selected:'KFTY',corridor:['KRDM','KBDN','KLMT'],
+      local:stations,center:center,visible:(p) => distNm(center,p) <= 15,
+    );
+    final first = targets(atl), second = targets(pdk);
+    for (final ids in [first,second]) {
+      expect(ids.take(5), ['KDLS','KLMT','KFTY','KRDM','KBDN']);
+      expect(ids.toSet().length,305);
+    }
+    expect(first[5],'KATL');
+    expect(second[5],'KPDK');
+    final calls = <List<String>>[];
+    final gate = Completer<http.Response>();
+    final store = StationStore((uri) async {
+      calls.add(_ids(uri));
+      if (calls.length == 1) return gate.future;
+      return http.Response('',204);
+    }, wait: (_) async {});
+    addTearDown(store.dispose);
+    final a = store.refresh(first,viewport:true,priority:first.take(3));
+    final b = store.refresh(second,viewport:true,priority:second.take(3));
+    gate.complete(http.Response('',204));
+    await Future.wait([a,b]);
+    final initial = first.take(50).toSet();
+    expect(calls.expand((ids) => ids), [...initial,...second.where((id) => !initial.contains(id))]);
+    expect(store.mapTargets,second.toSet());
+    expect(store.scope.removed, first.toSet().difference(second.toSet()).length);
+    expect(calls.every((ids) => ids.length <= 50),isTrue);
+    print('IV3E Atlanta: ${store.scope}, ${calls.length} calls');
+  });
+
+  test('a warning leaving the viewport does not count as a recovery', () async {
+    var calls = 0;
+    final store = StationStore((uri) async => http.Response('',++calls == 1 ? 400 : 204),
+        wait: (_) async {}, clock: () => _now);
+    addTearDown(store.dispose);
+    await store.refresh(['KATL'],viewport:true);
+    expect(store.warning(store.mapTargets),'Failed stations: 1');
+    await store.refresh(['KPDK'],viewport:true);
+    expect(store.warning(store.mapTargets),isNull);
+    expect(store.failed('KATL'),isTrue);
+    expect(store.scope,(targets:1,added:1,removed:1,unresolved:1,deferred:0));
+    await store.refresh(['KATL'],viewport:true);
+    expect(calls,2);
+    expect(store.warning(store.mapTargets),'Failed stations: 1');
+    await store.refresh(['KATL'],force:true,viewport:true);
+    expect(calls,3);
+    expect(store.failed('KATL'),isFalse);
+    expect(store.missing('KATL'),'No report returned');
+  });
+
+  test('route edits and undo recompute only the mapped finite segments', () {
+    const a = LatLng(35,-81), b = LatLng(37,-80), c = LatLng(35,-79);
+    const stations = [
+      (id:'KAAA',pos:LatLng(35,-80)),
+      (id:'KBBB',pos:LatLng(36,-80.5)),
+      (id:'KCCC',pos:LatLng(36,-79.5)),
+    ];
+    expect(corridorStations([a,c],stations),['KAAA']);
+    expect(corridorStations([a,b,c],stations),['KBBB','KCCC']);
+    expect(corridorStations([a,c,b],stations),['KAAA','KCCC']);
+    expect(corridorStations([a,c],stations),['KAAA']);
+    expect(corridorStations([],stations),isEmpty);
+  });
+
+  test('airport visibility applies only to the local allowance', () {
+    const hidden = Waypoint(id:'KAAA',name:'Private',city:'',isVor:false,
+        pos:LatLng(35,-80),airportType:AirportType.privateUse);
+    const shown = Waypoint(id:'KBBB',name:'Public',city:'',isVor:false,
+        pos:LatLng(35,-80),airportType:AirportType.publicPaved);
+    final local = localWeatherStations([hidden,shown],visibility:AirportVisibility.defaults());
+    expect(local.single.id,shown.id);
+    expect(localWeatherStations([hidden,shown],routeOnly:true),isEmpty);
+    expect(weatherTargets(route:[],corridor:['KAAA'],local:local,
+        center:shown.pos, visible:(_) => true,limit:1),['KAAA','KBBB']);
+  });
+
+  test('malformed national coordinates trigger a limited fallback', () {
+    for (final entry in [null, [], ['bad',2], [91,1], [35,double.nan]]) {
+      expect(weatherStationIndex({'KATL':[33,-84], 'KPDK':entry}),isEmpty);
+    }
+  });
+
   test('hidden Oregon route restores against national catalog and refreshes from scratch', () async {
     final manifest = jsonDecode(File('assets/data/manifest.json').readAsStringSync());
     final index = Map<String,String>.from(manifest['stateById']);
     final packs = [for (final p in manifest['packs']) RegionPack.fromJson(p)];
-    final stations = <StationPoint>[
-      for (final e in (manifest['weatherStations'] as Map).entries)
-        (id:e.key as String, pos:parseWaypointPosition(e.value[0],e.value[1]))
-    ];
+    final stations = weatherStationIndex(manifest['weatherStations']);
     final local = stations.where((e) => index[e.id] == 'GA').toList();
     expect(local.any((s) => s.id == 'KBDN' || s.id == 'KRDM'), isFalse);
     Future<List<Waypoint>> resolve(List<String> ids) => loadRoutePoints(ids,packs,index,(p) async {

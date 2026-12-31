@@ -31,6 +31,26 @@ class StationStore extends ChangeNotifier {
   final _queue = <String>{};
   final _priority = <String>{};
   final _viewportOnly = <String>{};
+  final _mapPriority = <String>{};
+  Set<String> _targets = const {};
+  int _added = 0, _removed = 0, _unresolved = 0;
+
+  // A changed target set is not evidence of a successful retrieval.
+  Set<String> get mapTargets => _targets;
+  ({int targets, int added, int removed, int unresolved, int deferred}) get scope => (
+    targets: _targets.length, added: _added, removed: _removed,
+    unresolved: _unresolved, deferred: _targets.where(deferred).length,
+  );
+
+  bool _trackTargets(Set<String> ids) {
+    if (setEquals(ids, _targets)) return false;
+    final dropped = _targets.difference(ids);
+    _added = ids.difference(_targets).length;
+    _removed = dropped.length;
+    _unresolved = dropped.where((id) => failed(id) || deferred(id)).length;
+    _targets = Set.unmodifiable(ids);
+    return true;
+  }
   DateTime? _lastStart;
   int _generation = 0;
   bool _draining = false;
@@ -77,6 +97,7 @@ class StationStore extends ChangeNotifier {
     }
     _pending.clear();
     _priority.clear();
+    _mapPriority.clear();
     _queue.clear();
     _viewportOnly.clear();
   }
@@ -97,6 +118,7 @@ class StationStore extends ChangeNotifier {
     final now = clock().toUtc();
     final ids = targets.where(isWeatherStation).toSet();
     final preferred = priority.toSet();
+    final changed = viewport && _trackTargets(ids);
     if (viewport) {
       // Discard obsolete unsent map work without cancelling route-page joins.
       for (final id in _viewportOnly.difference(ids)) {
@@ -115,10 +137,23 @@ class StationStore extends ChangeNotifier {
         if (viewport) _viewportOnly.add(id);
       }
       if (!viewport) _viewportOnly.remove(id);
-      if (_queue.contains(id) && preferred.contains(id)) _priority.add(id);
+      if (!viewport && _queue.contains(id) && preferred.contains(id)) _priority.add(id);
       waits.add(_pending[id]!.future);
     }
-    if (waits.isEmpty) return 0;
+    if (viewport) {
+      // Replace map priorities and distance order even when all IDs overlap.
+      // Explicit page requests keep their place, including joins during a pan.
+      _mapPriority
+        ..clear()
+        ..addAll(ids.where((id) => _queue.contains(id) && preferred.contains(id)));
+      _queue
+        ..removeAll(_viewportOnly)
+        ..addAll(ids.where(_viewportOnly.contains));
+    }
+    if (waits.isEmpty) {
+      if (changed) notifyListeners();
+      return 0;
+    }
     notifyListeners();
     if (!_draining) unawaited(_drain());
     final results = await Future.wait(waits);
@@ -143,10 +178,10 @@ class StationStore extends ChangeNotifier {
         final generation = _generation;
         final batch = coolingDown
             ? _queue.toSet()
-            : _priority.followedBy(_queue.where((id) => !_priority.contains(id)))
-                .take(50).toSet();
+            : <String>{..._priority, ..._mapPriority, ..._queue}.take(50).toSet();
         _queue.removeAll(batch);
         _priority.removeAll(batch);
+        _mapPriority.removeAll(batch);
         _viewportOnly.removeAll(batch);
         final result = await refreshMetars(
           stationIds: batch, previous: const {}, budget: budget,

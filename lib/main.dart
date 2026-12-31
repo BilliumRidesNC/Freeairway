@@ -119,6 +119,20 @@ class Waypoint {
       );
 }
 
+// The local allowance serves markers that can actually be displayed.
+// Route, selection and corridor are handled independently by weatherTargets.
+Iterable<StationPoint> localWeatherStations(Iterable<Waypoint> points,
+    {AirportVisibility? visibility, bool routeOnly = false}) sync* {
+  if (routeOnly) return;
+  for (final w in points) {
+    if (w.isVor || !isWeatherStation(w.weatherId)) continue;
+    if (visibility == null || visibility.shows(type: w.airportType,
+        isVor: false, protected: false, routeOnly: false)) {
+      yield (id: w.weatherId, pos: w.pos);
+    }
+  }
+}
+
 /// Restores every saved waypoint in its original order, or fails without
 /// returning a shortened route. The catalog may include disabled regions.
 List<Waypoint> restoreRoute(List<String> ids, Iterable<Waypoint> catalog) {
@@ -273,10 +287,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   Timer? _weatherTimer;
   Timer? _panTimer;
   List<StationPoint> _nationalWx = const [];
-  List<StationPoint> _localWx = const [];
-  List<LatLng> _wxPath = const [];
+  List<Waypoint> _wxRoute = const [];
   List<String> _corridor = const [];
-  List<String> _wxTargets = const [];
+  Set<String> get _wxTargets => _liveWx.mapTargets;
   Map<String, String> _stateById = const {};
   int _searchGeneration = 0;
   List<RegionPack> _availablePacks = [];
@@ -456,6 +469,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     tileError: _tileFailure,
     installed: _offline.length,
     damaged: _regions.where((p) => p.store.damaged).length,
+    wxScope: _liveWx.scope,
     failedWx: _wxTargets.where((id) => _liveWx.failed(id) && !_liveWx.deferred(id)).length,
   );
 
@@ -588,14 +602,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           !states.containsAll(index.values)) {
         throw const FormatException('Invalid waypoint manifest');
       }
-      final stations = <StationPoint>[];
-      final wxIndex = decoded['weatherStations'] as Map<String,dynamic>?;
-      for (final e in wxIndex?.entries ?? const <MapEntry<String,dynamic>>[]) {
-        final coords = e.value as List;
-        stations.add((id:e.key, pos:LatLng((coords[0] as num).toDouble(),
-            (coords[1] as num).toDouble())));
-      }
-      _nationalWx = stations;
+      _nationalWx = weatherStationIndex(decoded['weatherStations']);
       final savedStates = await _prefs.getStringList(_kEnabledStatesKey);
       if (!mounted) return;
       setState(() {
@@ -660,10 +667,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     setState(() {
       _databaseLoading = false;
       _activeWaypoints = loaded;
-      if (_nationalWx.isEmpty) _wxPath = const [];
-      _localWx = [for (final w in loaded)
-        if (!w.isVor && isWeatherStation(w.weatherId))
-          (id:w.weatherId, pos:w.pos)];
+      if (_nationalWx.isEmpty) _wxRoute = const [];
       _databaseLoadIssue = loaded.isEmpty
           ? 'FAA packs unavailable • No discovery data'
           : failures.isNotEmpty ? 'FAA packs unavailable: ${failures.join(", ")}' : null;
@@ -733,6 +737,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
   void _setAirportVisibility(AirportVisibility value) {
     setState(() => _airportVisibility = value);
+    _scheduleWeather();
     final raw = jsonEncode(value.toJson());
     _visibilitySaveQueue = _visibilitySaveQueue.then((_) async {
       try {
@@ -748,7 +753,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     // Capture values before queuing I/O. Rapid edits cannot overwrite a newer
     // route with an earlier one, and a failed restore never overwrites storage.
     final points = List<Waypoint>.of(_route);
-    if (!listEquals(_wxPath, points.map((w) => w.pos).toList())) _scheduleWeather();
+    if (!listEquals(_wxRoute, points)) _scheduleWeather();
     final snapshot = _snapshot;
     final canSaveRoute = _routeRestoreError == null && _routeStore.unlocked;
     final result = _saveQueue.then((_) async {
@@ -978,10 +983,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   }
 
   List<String> _routeCorridor() {
-    final path = _route.map((w) => w.pos).toList();
-    if (!listEquals(_wxPath, path)) {
-      _wxPath = path;
-      _corridor = corridorStations(path, _nationalWx.isEmpty ? _localWx : _nationalWx);
+    if (!listEquals(_wxRoute, _route)) {
+      _wxRoute = List.of(_route);
+      _corridor = corridorStations(_route.map((w) => w.pos).toList(),
+          _nationalWx.isEmpty ? localWeatherStations(_activeWaypoints) : _nationalWx);
     }
     return _corridor;
   }
@@ -991,15 +996,16 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final camera = _mapReady ? _mapCtrl.camera : null;
     final bounds = camera?.visibleBounds;
     final selected = _selected;
-    _wxTargets = weatherTargets(
+    final targets = weatherTargets(
       route: _route.where((w) => !w.isVor).map((w) => w.weatherId),
       selected: selected == null || selected.isVor ? null : selected.weatherId,
       corridor: _routeCorridor(),
-      local: _localWx,
+      local: localWeatherStations(_activeWaypoints, visibility: _airportVisibility,
+          routeOnly: _routeOnly),
       center: camera?.center ?? const LatLng(35.65, -79.4),
       visible: (point) => bounds?.contains(point) ?? false,
     );
-    await _liveWx.refresh(_wxTargets, force: force, viewport: true, priority: [
+    await _liveWx.refresh(targets, force: force, viewport: true, priority: [
       for (final w in _route) if (!w.isVor) w.weatherId,
       if (selected != null && !selected.isVor) selected.weatherId,
     ]);
@@ -1890,6 +1896,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => FlightWeatherPage(
         waypoints: stations, demo: _demoMode, initial: initial, online: _online,
+        limitedCorridor: route && waypoints.length >= 2 && _nationalWx.isEmpty,
         store: _liveWx, corridor: route && !_demoMode ? _routeCorridor() : const []),
     ));
   }
@@ -2798,6 +2805,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                   value: _routeOnly,
                   onChanged: (v) {
                     setState(() => _routeOnly = v);
+                    _scheduleWeather();
                     Navigator.pop(context);
                   },
                 ),
@@ -2814,7 +2822,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                 ),
                 const Divider(),
                 Text(_databaseStatus, style: const TextStyle(color: Colors.amberAccent)),
-                const Text('Weather • Hollow gray: not yet retrieved or no eligible station. Filled gray: no usable report. Amber: cached, stale or failed. Route weather includes METAR stations within 25 NM of mapped legs, including hidden states.',
+                if (_nationalWx.isEmpty)
+                  const Text('National weather index unavailable. Corridor limited to loaded regions.',
+                      style: TextStyle(color: Colors.amberAccent)),
+                const Text('Weather • Hollow gray: not yet retrieved or no eligible station. Filled gray: no usable report. Amber: cached, stale or failed. The national weather index includes hidden states within 25 NM of mapped legs.',
                     style: TextStyle(fontSize: 12, color: Colors.white70)),
                 const Text('Airport regions affect airport/navaid discovery; airspace uses its separate regional envelope. DC accompanies VA. B/C/D only; Class E, special-use and Washington SFRA/FRZ not represented. Verify official FAA data before flight.',
                     style: TextStyle(fontSize: 11, color: Colors.white70)),

@@ -10,6 +10,16 @@ import 'package:http/http.dart' as http;
 import 'support/metar_fixture.dart';
 
 void main() {
+  testWidgets('limited coverage is visible even with zero nearby stations', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: FlightWeatherPage(
+      initial:{},demo:false,limitedCorridor:true,
+      waypoints:[WeatherWaypoint('KDLS','KDLS'), WeatherWaypoint('KLMT','KLMT')],
+    )));
+    expect(find.textContaining('Corridor limited to loaded regions'),findsOneWidget);
+    expect(find.textContaining('including hidden states'),findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('a map recovery clears a route-page METAR failure without reopening', (tester) async {
     var fail = true;
     final store = StationStore((_) async => fail ? http.Response('',400) :
