@@ -116,6 +116,15 @@ void main() {
     expect(res.reports['KAAA']!.cached, isTrue);
   });
 
+  test('a withdrawal at the latest issue time wins in either order', () async {
+    final active = taf(), cancel = taf(prefix: 'TAF AMD', body: '0100/0206 CNL');
+    for (final rows in [[active, cancel], [cancel, active]]) {
+      final res = await readTafs(rows, TerminalForecast.fromJson(active));
+      expect(res.failed, isFalse);
+      expect(res.reports['KAAA']!.statusAt(start), TafStatus.cancelled);
+    }
+  });
+
   test('same-time explicit COR supersedes original, but cannot undo withdrawal', () async {
     final old = TerminalForecast.fromJson(taf());
     final corrected = taf(prefix: 'TAF COR', body: '0100/0206 09010KT P6SM BKN020');

@@ -131,7 +131,14 @@ Future<TafResult> fetchTafs(Iterable<String> stationIds,
           conflicts.remove(id);
         } else if (report.issued == current.issued &&
             _normalized(report.raw) != _normalized(current.raw)) {
-          conflicts.add(id);
+          // A withdrawal at the same issue time supersedes a forecast.
+          // Never use response order to choose between active versions.
+          if (report._withdrawn && !current._withdrawn) {
+            reports[id] = report;
+            conflicts.remove(id);
+          } else if (current._withdrawn == report._withdrawn) {
+            conflicts.add(id);
+          }
         }
       } on FormatException {
         invalid.add(id);
