@@ -3,7 +3,8 @@ import 'package:url_launcher/url_launcher.dart';
 import '../services/aloft_service.dart';
 
 class AloftPanel extends StatefulWidget {
-  const AloftPanel(this.id, this.lat, this.lon, {super.key});
+  const AloftPanel(this.id, this.lat, this.lon, {super.key, this.loader = fetchAloft});
+  final Future<Profile> Function(double, double) loader;
   final String id;
   final double lat, lon;
 
@@ -15,12 +16,26 @@ class _AloftPanelState extends State<AloftPanel> with AutomaticKeepAliveClientMi
   Profile data = {};
   DateTime? selected, requested;
   bool busy = false, failed = false;
+  int generation = 0;
+
+  @override
+  void didUpdateWidget(AloftPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.id != oldWidget.id || widget.lat != oldWidget.lat ||
+        widget.lon != oldWidget.lon) {
+      generation++;
+      data = {};
+      selected = requested = null;
+      busy = failed = false;
+    }
+  }
 
   @override
   bool get wantKeepAlive => true;
 
   Future<void> load() async {
     if (busy) return;
+    final ticket = ++generation;
     setState(() {
       requested = DateTime.now().toUtc();
       busy = true;
@@ -29,16 +44,16 @@ class _AloftPanelState extends State<AloftPanel> with AutomaticKeepAliveClientMi
       selected = null;
     });
     try {
-      final response = await fetchAloft(widget.lat, widget.lon);
-      if (!mounted) return;
+      final response = await widget.loader(widget.lat, widget.lon);
+      if (!mounted || ticket != generation) return;
       setState(() {
         data = response;
         selected = response.keys.first;
       });
     } catch (_) {
-      if (mounted) setState(() => failed = true);
+      if (mounted && ticket == generation) setState(() => failed = true);
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted && ticket == generation) setState(() => busy = false);
     }
   }
 
@@ -73,13 +88,13 @@ class _AloftPanelState extends State<AloftPanel> with AutomaticKeepAliveClientMi
             onChanged: (t) => setState(() => selected = t),
           ),
           if (valid) ...[
-            const Text('Approx. height MSL • Wind from true north • Missing or below-ground levels omitted'),
+            const Text('Approx. height MSL • Wind from true north • Missing levels and levels at or below model terrain omitted'),
             for (final row in data[selected]!)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 5),
                 child: Wrap(spacing: 12, children: [
                   Text('${row.feet} ft (${row.pressure} hPa)'),
-                  Text(row.knots < .5 ? '<1 kt' : '${row.direction.toString().padLeft(3, "0")}°T / ${row.knots.round()} kt'),
+                  Text(row.knots < 1 ? '<1 kt' : '${row.direction.toString().padLeft(3, "0")}°T / ${row.knots.round()} kt'),
                   Text('${row.celsius.toStringAsFixed(1)} °C'),
                 ]),
               ),

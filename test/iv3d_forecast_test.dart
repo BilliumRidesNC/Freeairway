@@ -21,7 +21,7 @@ Map<String, dynamic> taf({String id = 'KAAA', int minute = 30,
 
 Future<TafResult> readTafs(List<Object> rows, [TerminalForecast? old]) =>
     fetchTafs(['KAAA', 'KBBB'], {if (old != null) 'KAAA': old},
-        (_) async => http.Response(jsonEncode(rows), 200));
+        (_) async => http.Response(jsonEncode(rows), 200), clock: () => start);
 
 Map<String, dynamic> grid([List<String> times = const ['2027-01-01T00:00']]) {
   final units = {'time': 'iso8601'};
@@ -116,6 +116,45 @@ void main() {
     expect(res.reports['KAAA']!.cached, isTrue);
   });
 
+  test('same-time explicit COR supersedes original, but cannot undo withdrawal', () async {
+    final old = TerminalForecast.fromJson(taf());
+    final corrected = taf(prefix: 'TAF COR', body: '0100/0206 09010KT P6SM BKN020');
+    final first = await readTafs([corrected], old);
+    expect(first.failed, isFalse);
+    expect(first.reports['KAAA']!.revision, 'COR');
+    final cancelled = await readTafs([taf(body: '0100/0206 CNL')], first.reports['KAAA']);
+    expect(cancelled.reports['KAAA']!.statusAt(start), TafStatus.cancelled);
+    final rollback = await readTafs([corrected], cancelled.reports['KAAA']);
+    expect(rollback.reports['KAAA']!.statusAt(start), TafStatus.cancelled);
+    expect(rollback.failed, isTrue);
+  });
+
+  test('24 end hour is next midnight and raw change groups are preserved', () {
+    final row = taf(body: '0100/0124 25012KT P6SM SKC\n  FM011200 29016KT P6SM BKN020=')
+      ..['validTimeTo'] = '2027-01-02T00:00:00Z'
+      ..['issueTime'] = '2026-12-31 18:30:00-05:00';
+    final t = TerminalForecast.fromJson(row);
+    expect(t.issued, issued);
+    expect(t.statusAt(DateTime.utc(2027, 1, 2)), TafStatus.expired);
+    expect(t.raw, row['rawTAF']);
+  });
+
+  test('future issuance is rejected even for cancellation', () async {
+    final row = taf(body: '0100/0206 CNL');
+    final r = await fetchTafs(['KAAA'], const {},
+        (_) async => http.Response(jsonEncode([row]), 200),
+        clock: () => issued.subtract(const Duration(minutes: 6)));
+    expect(r.rejected, {'KAAA'});
+    expect(r.reports, isEmpty);
+  });
+
+  test('partial invalidity is distinct from an authoritative omission', () async {
+    final r = await readTafs([taf(id: 'KBBB')..remove('issueTime')],
+        TerminalForecast.fromJson(taf()));
+    expect(r.rejected, {'KBBB'});
+    expect(r.reports, isEmpty);
+  });
+
   test('request specifies one GFS point and all four pressure levels', () {
     final q = forecastUri(36.12345, -80.54321).queryParameters;
     expect(q['models'], 'gfs_global');
@@ -184,6 +223,21 @@ void main() {
     final data = grid();
     data['hourly']['geopotential_height_700hPa'][0] = 1000.0;
     expect(() => parse(data), throwsFormatException);
+  });
+
+  test('short fields, nonfinite values and wrong units only omit affected levels', () {
+    final data = grid();
+    data['hourly']['wind_speed_850hPa'] = [];
+    data['hourly']['wind_direction_925hPa'][0] = double.nan;
+    data['hourly_units']['temperature_700hPa'] = '°F';
+    expect(parse(data).values.single.single.pressure, 600);
+  });
+
+  test('nearby grid across date line accepted, remote or nonexistent grid rejected', () {
+    final data = grid()..['longitude'] = -179.95;
+    expect(parseAloft(data, start, 36, 179.95), isNotEmpty);
+    data['longitude'] = 180.1;
+    expect(() => parseAloft(data, start, 36, 179.95), throwsFormatException);
   });
 
   test('reject invalid requested coordinates before contacting provider', () {

@@ -22,8 +22,9 @@ class FlightWeatherPage extends StatefulWidget {
   final List<String> corridor;
   final Map<String, StationWeather> initial;
   final Future<bool> Function(Uri)? openExternal;
+  final Future<http.Response> Function(Uri)? request;
   const FlightWeatherPage({super.key, required this.waypoints,
-    required this.demo, required this.initial, this.online = true, this.store, this.corridor = const [], this.openExternal});
+    required this.demo, required this.initial, this.online = true, this.store, this.corridor = const [], this.openExternal, this.request});
   @override
   State<FlightWeatherPage> createState() => _FlightWeatherPageState();
 }
@@ -36,6 +37,7 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
   Map<String, TerminalForecast> _tafs = {};
   bool get _blocked => widget.demo || !widget.online;
   bool _busy = false, _queried = false;
+  Set<String> _rejected = const {};
   String? _error, _gfaError;
   DateTime? _lastRequest;
   late final Timer _timer;
@@ -64,7 +66,7 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
   bool _cooldown(DateTime? stamp) => stamp != null &&
       DateTime.now().difference(stamp) < const Duration(minutes: 1);
   Future<http.Response> _request(Uri uri) =>
-      http.get(uri, headers: {'User-Agent': 'FreeAirway/0.5-alpha'});
+      widget.request?.call(uri) ?? http.get(uri, headers: {'User-Agent': 'FreeAirway/0.5-alpha'});
 
   Future<void> _refresh() async {
     if (_busy || _blocked || _observations.isEmpty || _cooldown(_lastRequest)) return;
@@ -82,6 +84,7 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
         setState(() {
           _tafs = _tafs.map((key, value) => MapEntry(key, value.asCached()));
           _queried = false;
+          _rejected = const {};
           final warning = _store.warning(_observations);
           _error = 'Refresh incomplete. ${warning ?? "Weather retrieval paused."} '
               'Forecast refresh deferred. Check cached report times.';
@@ -92,13 +95,16 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
       if (!mounted) return;
       setState(() {
         _tafs = tafs.reports;
-        _queried = !tafs.failed;
+        _rejected = tafs.rejected;
+        _queried = !tafs.failed || _rejected.isNotEmpty;
         if (errors > 0 || tafs.failed) {
           final warning = _store.warning(_observations);
           _error = [
             'Refresh incomplete.',
             if (errors > 0) warning ?? 'METAR refresh incomplete.',
-            if (tafs.failed) 'TAF request failed.',
+            if (_rejected.isNotEmpty)
+              'Rejected TAFs: ${_rejected.length}.'
+            else if (tafs.failed) 'TAF request failed.',
             'Check the times of cached reports.',
           ].join(' ');
         }
@@ -132,9 +138,17 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
       TafStatus.notYetValid => 'Not yet valid',
       TafStatus.expired => 'Expired',
       TafStatus.unknown => 'Validity unknown',
-      TafStatus.cancelled => 'Cancelled / NIL',
+      TafStatus.cancelled => taf.nil ? 'NIL • No forecast issued' : 'Cancelled',
     };
-    return '${taf.cached ? "CACHED • " : ""}$label';
+    return [
+      if (taf.cached) 'CACHED',
+      if (taf.revision == 'AMD') 'Amended',
+      if (taf.revision == 'COR') 'Corrected',
+      label,
+      if (taf.statusAt(now) == TafStatus.validWindow &&
+          now.difference(taf.issued!) >= const Duration(hours: 6))
+        'Issued at least 6 hours ago. Check for updates.',
+    ].join(' • ');
   }
 
   Widget _nearby() {
@@ -191,12 +205,16 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
           ] else Text(_store.missing(id)),
           const Divider(),
           const Text('TAF • Terminal forecast'),
+          if (_rejected.contains(id))
+            const Text('TAF rejected. Verify the latest forecast independently.',
+                style: TextStyle(color: Colors.amberAccent)),
           if (taf != null) ...[
             Text(_tafLabel(taf, now), style: const TextStyle(color: Colors.amberAccent)),
             Text('Issued: ${_time(taf.issued)}'),
-            Text('Valid: ${_time(taf.from)} – ${_time(taf.until)}'),
+            if (taf.statusAt(now) != TafStatus.cancelled)
+              Text('Valid: ${_time(taf.from)} – ${_time(taf.until)}'),
             _raw(taf.raw),
-          ] else Text(_queried && _requested.contains(id)
+          ] else if (!_rejected.contains(id)) Text(_queried && _requested.contains(id)
               ? 'No forecast available from refresh.' : 'Not retrieved.'),
         ],
       ],

@@ -305,10 +305,12 @@ void main() {
       final previous = TerminalForecast('KAAA', 'SYNTHETIC', _now, _now,
           _now.add(const Duration(hours: 1)));
       final result = await fetchTafs(['KAAA'], {'KAAA': previous}, (_) async =>
-          _json([for (final label in ['A', 'B']) {
-            'icaoId': 'KAAA', 'rawTAF': 'SYNTHETIC $label',
+          _json([for (final label in ['FEW040', 'BKN020']) {
+            'icaoId': 'KAAA', 'rawTAF': 'TAF AMD KAAA 311200Z 3112/3113 27010KT P6SM $label',
             'issueTime': _now.toIso8601String(),
-          }]));
+            'validTimeFrom': _now.toIso8601String(),
+            'validTimeTo': previous.until!.toIso8601String(),
+          }]), clock: () => _now);
       expect(result.failed, isTrue);
       final cached = result.reports['KAAA']!;
       expect(cached.cached, isTrue);
