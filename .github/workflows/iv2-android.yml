@@ -1,0 +1,53 @@
+name: IV-2 Android ground checks
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/iv2-android.yml'
+      - 'validation/iv2/**'
+permissions:
+  actions: read
+  contents: read
+jobs:
+  device:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52753423686
+          artifact-ids: 18242607394
+          merge-multiple: true
+          path: candidate
+      - name: Prepare isolated device
+        run: |
+          test -f candidate/FreeAirway-223E-7901.apk
+          sudo apt-get update -qq
+          sudo apt-get install -y tesseract-ocr python3-pil
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          python3 -m pip install --user pillow perfetto --break-system-packages
+          mkdir -p evidence
+      - name: Exercise Android candidate offline
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          profile: pixel_6
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
+          script: python3 -u validation/iv2/device.py
+      - name: Retain synthetic device evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iv2-device-evidence
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 14
