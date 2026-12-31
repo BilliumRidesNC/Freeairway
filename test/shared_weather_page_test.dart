@@ -4,8 +4,26 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:freeairway/services/station_store.dart';
 import 'package:freeairway/widgets/flight_weather_page.dart';
 import 'package:http/http.dart' as http;
+import 'support/metar_fixture.dart';
 
 void main() {
+  testWidgets('a fresh report with inconsistent category shows raw text and a warning',
+      (tester) async {
+    final row = fixtureMetar('KAAA', DateTime.now().toUtc(), category: 'IFR')
+      ..['fltCat'] = 'VFR';
+    final store = StationStore((_) async => http.Response(jsonEncode([row]), 200));
+    await store.refresh(['KAAA']);
+    await tester.pumpWidget(MaterialApp(home: FlightWeatherPage(
+      store: store, initial: const {}, demo: false,
+      waypoints: const [WeatherWaypoint('KAAA', 'KAAA')],
+    )));
+    expect(find.textContaining('Category unavailable'), findsOneWidget);
+    expect(find.textContaining('CURRENT • VFR'), findsNothing);
+    expect(find.text(row['rawOb']! as String, findRichText: true), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    store.dispose();
+  });
+
   testWidgets('route weather reports deferral without inventing a no-report result',
       (tester) async {
     var calls = 0;
@@ -35,10 +53,8 @@ void main() {
       final ids = uri.queryParameters['ids']!.split(',');
       final category = ++n == 1 ? 'VFR' : 'IFR';
       return http.Response(jsonEncode([
-        for (final id in ids) {
-          'icaoId':id, 'obsTime': time.add(Duration(minutes:n)).toIso8601String(),
-          'rawOb':'$id test', 'fltCat':category,
-        }
+        for (final id in ids)
+          fixtureMetar(id, time.add(Duration(minutes: n)), category: category)
       ]),200);
     }, wait: (_) async {});
     await tester.pumpWidget(MaterialApp(home: FlightWeatherPage(

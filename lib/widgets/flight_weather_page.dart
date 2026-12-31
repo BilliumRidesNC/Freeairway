@@ -152,7 +152,7 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
   Widget _corridorRow(String id) {
     final wx = _store[id];
     final label = wx == null ? _store.missing(id) :
-        wx.freshness == WxFreshness.current ? wx.fltCat ?? 'CURRENT' :
+        wx.freshness == WxFreshness.current ? wx.fltCat ?? 'CATEGORY UNAVAILABLE' :
         wx.freshness.name.toUpperCase();
     return ListTile(title: Text('$id • $label'),
         subtitle: wx == null ? null : Text('${_time(wx.obsTime)}  ${wx.rawOb ?? ""}'));
@@ -179,6 +179,9 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
           const SizedBox(height: 8),
           Text('METAR • ${status.name.toUpperCase()}'
               '${status == WxFreshness.current && metar?.fltCat != null ? " • ${metar!.fltCat}" : ""}'),
+          if (status == WxFreshness.current && metar?.fltCat == null)
+            const Text('Category unavailable • Check the raw METAR.',
+                style: TextStyle(color: Colors.amberAccent)),
           if (metar != null && metar.rawOb != null) ...[
             Text('Observed: ${_time(metar.obsTime)}'),
             _raw(metar.rawOb!),

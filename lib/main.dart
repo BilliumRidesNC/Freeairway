@@ -839,7 +839,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         wind: '230° at 8 kt',
         altimeter: '30.12 inHg',
         visibility: '10 SM',
-        ceiling: 'FEW 5,500 ft',
+        ceiling: 'None (FEW 5500)',
         obsTime: null, // Synthetic reports have no real observation time.
         isDemo: true,
       );
@@ -2545,6 +2545,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             label: const Text('METAR / TAF / Winds aloft'),
           ),
           const SizedBox(height: 8),
+          if (freshness == WxFreshness.current && wx.fltCat == null)
+            const Text('Category unavailable • Check the raw METAR.',
+                style: TextStyle(color: Colors.amberAccent, fontSize: 12)),
           if (wx.rawOb != null)
             Container(
               width: double.infinity,

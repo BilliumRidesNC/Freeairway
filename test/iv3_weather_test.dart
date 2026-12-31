@@ -8,15 +8,12 @@ import 'package:freeairway/services/flight_weather_service.dart';
 import 'package:freeairway/services/metar_service.dart';
 import 'package:freeairway/services/station_store.dart';
 import 'package:http/http.dart' as http;
+import 'support/metar_fixture.dart';
 
 final _now = DateTime.utc(2026, 12, 31, 12);
 
-Map<String, Object> _row(String id, int minutesAgo) => {
-      'icaoId': id,
-      'rawOb': 'SYNTHETIC $id',
-      'obsTime': _now.subtract(Duration(minutes: minutesAgo)).toIso8601String(),
-      'fltCat': 'VFR',
-    };
+Map<String, Object> _row(String id, int minutesAgo) =>
+    fixtureMetar(id, _now.subtract(Duration(minutes: minutesAgo)));
 
 http.Response _json(List<Object> rows) => http.Response(jsonEncode(rows), 200);
 

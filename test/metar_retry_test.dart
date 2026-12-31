@@ -1,7 +1,9 @@
+import 'dart:convert';
 import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:freeairway/services/metar_service.dart';
 import 'package:http/http.dart' as http;
+import 'support/metar_fixture.dart';
 
 void main() {
   test('two transient failures recover without reloading successful batches', () async {
@@ -15,7 +17,7 @@ void main() {
         calls.add(id);
         if (calls.length == 2) throw TimeoutException('timeout');
         if (calls.length == 4) return http.Response('', 503);
-        return http.Response('[{"icaoId":"$id"}]', 200);
+        return http.Response(jsonEncode([fixtureMetar(id, DateTime.utc(2025))]), 200);
       },
     );
     expect(calls, ['KATL', 'KCLT', 'KCLT', 'KGSO', 'KGSO']);

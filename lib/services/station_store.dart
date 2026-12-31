@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import '../models/station_weather.dart';
 import 'flight_weather_service.dart';
+import 'metar_interpretation.dart' show isCorrection, sameObservation;
 import 'metar_service.dart';
 
 /// One live METAR source per map session. Snapshots keep immutable reports.
@@ -21,6 +22,7 @@ class StationStore extends ChangeNotifier {
   final _reports = <String, StationWeather>{};
   final _checked = <String, DateTime>{};
   final _failed = <String>{};
+  final _invalid = <String>{};
   final _deferred = <String>{};
 
   // One completion per station. A non-null token identifies one failed batch
@@ -48,16 +50,19 @@ class StationStore extends ChangeNotifier {
     if (!isWeatherStation(id)) return 'No eligible weather station';
     if (pending(id)) return 'Retrieving METAR…';
     if (deferred(id)) return 'METAR refresh deferred';
+    if (_invalid.contains(id)) return 'Invalid or conflicting METAR';
     if (failed(id)) return 'Request failed';
     if (!attempted(id)) return 'Not yet retrieved';
     return _reports.containsKey(id) ? 'Incomplete report' : 'No report returned';
   }
 
   String? warning(Iterable<String> targets) {
-    final failures = targets.where((id) => failed(id) && !deferred(id)).length;
+    final failures = targets.where((id) => failed(id) && !deferred(id) && !_invalid.contains(id)).length;
+    final invalid = targets.where((id) => _invalid.contains(id) && !deferred(id)).length;
     final delayed = targets.where(deferred).length;
     final parts = [
       if (failures > 0) 'Failed stations: $failures',
+      if (invalid > 0) 'Invalid or conflicting METARs: $invalid',
       if (delayed > 0) 'Deferred stations: $delayed',
     ];
     return parts.isEmpty ? null : parts.join(' • ');
@@ -153,17 +158,29 @@ class StationStore extends ChangeNotifier {
           },
         );
         if (generation != _generation) continue;
-        final failure = result.failedBatches > 0 ? Object() : null;
+        final batchToken = Object();
         for (final id in batch) {
+          final next = result.reports[id];
+          final prior = _reports[id];
+          final conflict = prior != null && next != null &&
+              prior.obsTime == next.obsTime && !sameObservation(prior, next) &&
+              !isCorrection(next);
+          final invalid = result.rejected.contains(id) || conflict;
+          final failed = invalid || result.failedBatches > 0;
           if (result.deferred.contains(id)) {
             // Keep the previous attempt and observation times intact.
             _deferred.add(id);
             _cache(id);
           } else {
             _deferred.remove(id);
-            _apply(id, result.reports[id], failure != null);
+            if (invalid) {
+              _invalid.add(id);
+            } else {
+              _invalid.remove(id);
+            }
+            _apply(id, next, failed);
           }
-          _pending.remove(id)!.complete(failure);
+          _pending.remove(id)!.complete(failed ? batchToken : null);
         }
         notifyListeners();
       }

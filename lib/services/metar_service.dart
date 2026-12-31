@@ -3,6 +3,9 @@ import 'dart:convert';
 import 'dart:io' show HttpDate;
 import 'package:http/http.dart' as http;
 import '../models/station_weather.dart';
+import 'metar_interpretation.dart';
+
+export 'metar_interpretation.dart' show parseMetar;
 
 // One cooldown per live station store. All times are UTC.
 class MetarCooldown {
@@ -43,8 +46,9 @@ class MetarRefreshResult {
   final int failedBatches;
   final int totalBatches;
   final Set<String> deferred;
+  final Set<String> rejected;
   const MetarRefreshResult(this.reports, this.failedBatches, this.totalBatches,
-      {this.deferred = const {}});
+      {this.deferred = const {}, this.rejected = const {}});
 }
 
 /// Fetches independent station batches. A valid empty response removes old
@@ -106,6 +110,7 @@ Future<MetarRefreshResult> refreshMetars({
   var failed = 0;
   var total = 0;
   final deferred = <String>{};
+  final rejected = <String>{};
   for (var i = 0; i < ids.length; i += batchSize) {
     if (gate.active || cancelled?.call() == true) {
       deferred.addAll(ids.skip(i));
@@ -126,6 +131,9 @@ Future<MetarRefreshResult> refreshMetars({
         throw StateError('HTTP ${response.statusCode}');
       }
       final parsed = <String, StationWeather>{};
+      final invalid = <String>{};
+      final ambiguous = <String>{};
+      final latest = gate.clock().toUtc().add(const Duration(minutes: 5));
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
         if (data is! List) throw const FormatException('METAR response not a list');
@@ -134,19 +142,40 @@ Future<MetarRefreshResult> refreshMetars({
           final id = item['icaoId'];
           if (id is! String) throw const FormatException('Missing METAR station identifier');
           if (!batch.contains(id)) continue;
-          final wx = parseMetar(id, item);
-          final older = parsed[id];
-          if (older == null || (wx.obsTime != null &&
-              (older.obsTime == null || wx.obsTime!.isAfter(older.obsTime!)))) {
-            parsed[id] = wx;
+          // Reject only the named station when the record can be attributed.
+          // A malformed envelope or unidentified row still fails atomically.
+          try {
+            final wx = parseMetar(id, item);
+            final time = wx.obsTime!;
+            if (time.isAfter(latest)) {
+              invalid.add(id);
+              continue;
+            }
+            final prior = parsed[id];
+            if (prior == null || time.isAfter(prior.obsTime!)) {
+              parsed[id] = wx;
+              ambiguous.remove(id);
+            } else if (time == prior.obsTime && !sameObservation(wx, prior)) {
+              ambiguous.add(id);
+            }
+          } on FormatException {
+            invalid.add(id);
           }
         }
       }
-      // Apply atomically only after this batch is successfully decoded.
+      invalid.addAll(ambiguous);
       for (final id in batch) {
-        updated.remove(id);
+        final previous = updated[id];
+        final next = parsed[id];
+        if (invalid.contains(id)) {
+          rejected.add(id);
+          if (previous != null) updated[id] = previous.asCached();
+        } else if (next == null) {
+          updated.remove(id);
+        } else {
+          updated[id] = next;
+        }
       }
-      updated.addAll(parsed);
     } catch (_) {
       batchFailed = true;
       failed++;
@@ -157,66 +186,5 @@ Future<MetarRefreshResult> refreshMetars({
     }
     onBatch?.call(batch, updated, batchFailed);
   }
-  return MetarRefreshResult(updated, failed, total, deferred: deferred);
-}
-
-StationWeather parseMetar(String id, Map item) {
-  final obsRaw = item['obsTime'];
-  DateTime? obsTime;
-  if (obsRaw is num && obsRaw.isFinite) {
-    obsTime = DateTime.fromMillisecondsSinceEpoch(obsRaw.toInt() * 1000, isUtc: true);
-  } else if (obsRaw is String && RegExp(r'(Z|[+-]\d{2}:?\d{2})$').hasMatch(obsRaw)) {
-    obsTime = DateTime.tryParse(obsRaw)?.toUtc();
-  }
-
-  final dir = item['wdir'];
-  final spd = item['wspd'];
-  final gst = item['wgst'];
-  String? wind;
-  if (spd is num) {
-    final dLabel = dir == null ? 'Unknown dir' : dir == 'VRB' ? 'VRB' : '$dir°';
-    wind = gst is num ? '$dLabel at ${spd}G$gst kt' : '$dLabel at $spd kt';
-  }
-  final hpa = item['altim'];
-  final altim = hpa is num ? '${(hpa * 0.02953).toStringAsFixed(2)} inHg' : null;
-  final visRaw = item['visib'];
-  final vis = visRaw != null ? '$visRaw SM' : null;
-
-  String? ceiling;
-  final clouds = item['clouds'];
-  if (clouds is List && clouds.isNotEmpty) {
-    // A missing or unrecognized layer could conceal a lower ceiling.
-    const nonCeiling = {'CLR', 'SKC', 'FEW', 'SCT', 'NSC', 'NCD'};
-    const ceilingCovers = {'BKN', 'OVC', 'VV'};
-    final unresolved = clouds.any((layer) =>
-        layer is! Map ||
-        (!nonCeiling.contains(layer['cover']) &&
-            !ceilingCovers.contains(layer['cover'])));
-    final ceilingLayers = clouds.whereType<Map>().where(
-      (c) => ceilingCovers.contains(c['cover']),
-    ).toList();
-    if (unresolved) {
-      ceiling = 'Unknown cloud layer';
-    } else if (ceilingLayers.isNotEmpty) {
-      final known = ceilingLayers.where((c) => c['base'] is num).toList()
-        ..sort((a, b) => (a['base'] as num).compareTo(b['base'] as num));
-      if (known.length != ceilingLayers.length) {
-        ceiling = 'Unknown ceiling base';
-      } else {
-        final layer = known.first;
-        ceiling = "${layer['cover']} ${layer['base']} ft";
-      }
-    } else if (clouds.first is Map) {
-      final first = clouds.first as Map;
-      final cover = first['cover'];
-      final base = first['base'];
-      if (nonCeiling.contains(cover)) {
-        ceiling = base != null ? 'None ($cover $base)' : 'None ($cover)';
-      }
-    }
-  }
-
-  return StationWeather(stationId: id, fltCat: item['fltCat'] as String?,
-      rawOb: item['rawOb'] as String?, wind: wind, altimeter: altim,
-      visibility: vis, ceiling: ceiling, obsTime: obsTime);
+  return MetarRefreshResult(updated, failed, total, deferred: deferred, rejected: rejected);
 }

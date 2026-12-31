@@ -163,4 +163,50 @@ void main() {
     expect(store.failed('KAAA'), isTrue);
     expect(store['KBBB']!.freshnessAt(_now), WxFreshness.current);
   });
+
+  test('identical duplicates and older conflicts do not hide the newest report', () async {
+    final older = _row()..['obsTime'] = '2026-12-31T11:59:00Z'
+      ..['rawOb'] = 'METAR KAAA 311159Z 27012G20KT 10SM CLR 02/M01 A2992';
+    final conflict = {...older, 'rawOb': '${older["rawOb"]} RMK AO2'};
+    for (final rows in [[older, conflict, _row(), _row()], [_row(), conflict, older]]) {
+      final store = StationStore((_) async => http.Response(jsonEncode(rows), 200),
+          clock: () => _now);
+      addTearDown(store.dispose);
+      expect(await store.refresh(['KAAA']), 0);
+      expect(store['KAAA']!.obsTime, _now);
+      expect(store['KAAA']!.fltCat, 'VFR');
+    }
+  });
+
+  test('future observation cannot replace cache, explicit correction can', () async {
+    final later = _row()..['obsTime'] = '2026-12-31T12:06:00Z'
+      ..['rawOb'] = 'METAR KAAA 311206Z 27012G20KT 10SM CLR 02/M01 A2992';
+    final correction = _row(sky: 'BKN008', category: 'IFR')
+      ..['clouds'] = [{'cover': 'BKN', 'base': 800}]
+      ..['rawOb'] = 'METAR KAAA 311200Z COR 27012G20KT 10SM BKN008 02/M01 A2992';
+    final rows = [_row(), later, correction, _row()];
+    final store = StationStore((_) async => http.Response(jsonEncode([rows.removeAt(0)]), 200),
+        wait: (_) async {}, clock: () => _now);
+    addTearDown(store.dispose);
+    await store.refresh(['KAAA']);
+    expect(await store.refresh(['KAAA'], force: true), 1);
+    expect(store['KAAA']!.isCached, isTrue);
+    expect(store['KAAA']!.obsTime, _now);
+    expect(await store.refresh(['KAAA'], force: true), 0);
+    expect(store['KAAA']!.fltCat, 'IFR');
+    expect(await store.refresh(['KAAA'], force: true), 1);
+    expect(store['KAAA']!.isCached, isTrue);
+    expect(store['KAAA']!.fltCat, 'IFR');
+  });
+
+  test('remarks do not override the observation or invent a lower ceiling', () {
+    final row = _row()..['rawOb'] = 'SPECI KAAA 311200Z AUTO 27012G20KT '
+        '10SM FEW005 SCT010 02/M01 Q1013 RMK VIS 1/2SM OVC003 A2750'
+      ..['clouds'] = [{'cover': 'FEW', 'base': 500}, {'cover': 'SCT', 'base': 1000}];
+    final wx = _parse(row);
+    expect(wx.visibility, '10+ SM');
+    expect(wx.ceiling, startsWith('None'));
+    expect(wx.fltCat, 'VFR');
+    expect(wx.altimeter, '29.92 inHg');
+  });
 }
