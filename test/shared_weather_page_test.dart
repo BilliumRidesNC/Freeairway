@@ -10,6 +10,36 @@ import 'package:http/http.dart' as http;
 import 'support/metar_fixture.dart';
 
 void main() {
+  testWidgets('a map recovery clears a route-page METAR failure without reopening', (tester) async {
+    var fail = true;
+    final store = StationStore((_) async => fail ? http.Response('',400) :
+        http.Response(jsonEncode([fixtureMetar('KBDN',DateTime.now().toUtc())]),200),
+        wait: (_) async {});
+    addTearDown(store.dispose);
+    await tester.pumpWidget(MaterialApp(home: FlightWeatherPage(
+      store:store, initial:const {}, demo:false,
+      waypoints:const [WeatherWaypoint('VOR',null)], corridor:const ['KBDN'],
+    )));
+    await tester.tap(find.text('Refresh METARs & TAFs'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Failed stations: 1'),findsOneWidget);
+    fail = false;
+    await store.refresh(['KBDN'], viewport:true, force:true);
+    await tester.pumpAndSettle();
+    expect(find.text('1 / 1 additional stations current'),findsOneWidget);
+    expect(find.textContaining('Failed stations:'),findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('corridor counts unique eligible stations outside the route only', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: FlightWeatherPage(
+      initial:{},demo:false,waypoints:[WeatherWaypoint('KDLS','KDLS')],
+      corridor:['KDLS','KBDN','KRDM','KBDN','7NC9'],
+    )));
+    expect(find.text('0 / 2 additional stations current'),findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('NIL and rejected TAFs are distinct from an empty or failed request',
       (tester) async {
     final now = DateTime.now().toUtc();
