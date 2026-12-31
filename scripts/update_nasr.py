@@ -16,6 +16,7 @@ import argparse
 import csv
 import json
 import os
+import re
 from collections import defaultdict
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
@@ -33,6 +34,17 @@ def safe_float(val):
 def safe_int(val):
     number = safe_float(val)
     return int(number) if number is not None and number.is_integer() else None
+
+
+def format_elevation(value):
+    """Preserve FAA decimal feet without changing integer-only runway parsing."""
+    text = (value or "").strip()
+    if not re.fullmatch(r"[+-]?[0-9]+(?:\.[0-9]+)?", text):
+        return None
+    number = Decimal(text)
+    if number == number.to_integral_value():
+        return f"{int(number):,} ft"
+    return f"{number:,f} ft"
 
 
 def field(row, name):
@@ -193,8 +205,7 @@ def load_airports(apt_path, longest_runways, frequencies, target_states, cycle, 
         city = (row.get("CITY") or "").strip().title()
         city_label = f"{city}, {state}" if city else state
 
-        elev_val = safe_int(row.get("ELEV"))
-        elev_str = f"{elev_val:,} ft" if elev_val is not None else None
+        elev_str = format_elevation(row.get("ELEV"))
 
         freq = airport_frequency(row, frequencies)
         length = longest_runways.get(site_key(row))

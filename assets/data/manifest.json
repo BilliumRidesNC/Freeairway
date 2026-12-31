@@ -1,6 +1,6 @@
 {
   "cycle": "2026-12-24",
-  "generatedAt": "2026-12-23T01:56:34.298903+00:00",
+  "generatedAt": "2026-12-31T22:59:34.958258+00:00",
   "packs": [
     {
       "state": "DC",
@@ -8,7 +8,7 @@
       "count": 16,
       "airports": 15,
       "navaids": 1,
-      "sizeKb": 3.6
+      "sizeKb": 3.7
     },
     {
       "state": "GA",
@@ -16,7 +16,7 @@
       "count": 475,
       "airports": 463,
       "navaids": 12,
-      "sizeKb": 103.2
+      "sizeKb": 103.8
     },
     {
       "state": "NC",
@@ -24,7 +24,7 @@
       "count": 526,
       "airports": 514,
       "navaids": 12,
-      "sizeKb": 114.6
+      "sizeKb": 115.0
     },
     {
       "state": "SC",
@@ -32,7 +32,7 @@
       "count": 220,
       "airports": 209,
       "navaids": 11,
-      "sizeKb": 48.2
+      "sizeKb": 48.5
     },
     {
       "state": "VA",
@@ -40,7 +40,7 @@
       "count": 409,
       "airports": 394,
       "navaids": 15,
-      "sizeKb": 88.1
+      "sizeKb": 88.5
     }
   ]
 }
