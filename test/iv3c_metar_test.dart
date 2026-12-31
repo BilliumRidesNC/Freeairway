@@ -31,6 +31,24 @@ void main() {
     expect(wx.ceiling, 'None (CLR)');
   });
 
+  test('the observation time takes priority over receipt and nominal report time', () {
+    // Synthetic station with the field shapes of a US AWC JSON observation.
+    final wx = parseMetar('KAAA', {
+      'icaoId': 'KAAA', 'obsTime': 1798725180,
+      'receiptTime': '2026-12-31T13:56:39.558Z',
+      'reportTime': '2026-12-31T14:00:00.000Z',
+      'rawOb': 'METAR KAAA 311353Z 17012KT 10SM OVC220 02/M01 A2999 RMK AO2',
+      'wdir': 170, 'wspd': 12, 'visib': '10+', 'altim': 1015.7,
+      'clouds': [{'cover': 'OVC', 'base': 22000}], 'fltCat': 'VFR',
+    });
+    expect(wx.obsTime, DateTime.utc(2026, 12, 31, 13, 53));
+    expect(wx.wind, '170° at 12 kt');
+    expect(wx.ceiling, 'OVC 22000 ft');
+    expect(wx.altimeter, '29.99 inHg');
+    expect(wx.fltCat, 'VFR');
+    expect(wx.freshnessAt(DateTime.utc(2026, 12, 31, 15, 24)), WxFreshness.stale);
+  });
+
   test('flight category edges use the more restrictive component', () {
     for (final (base, vis, category) in [
       (400, 10, 'LIFR'), (500, 10, 'IFR'), (900, 10, 'IFR'),
@@ -61,6 +79,15 @@ void main() {
       final wx = _parse(_row()..['visib'] = value);
       expect(wx.visibility, isNull);
       expect(wx.fltCat, isNull);
+    }
+  });
+
+  test('metric-only or ambiguous visibility stays unavailable', () {
+    for (final vis in ['9999', 'CAVOK', '1/0SM', '10SM 1/2SM']) {
+      final wx = _parse(_row(vis: vis));
+      expect(wx.visibility, isNull, reason: vis);
+      expect(wx.fltCat, isNull, reason: vis);
+      expect(wx.rawOb, contains(vis));
     }
   });
 

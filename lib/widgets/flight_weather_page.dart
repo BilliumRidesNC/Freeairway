@@ -94,10 +94,13 @@ class _FlightWeatherPageState extends State<FlightWeatherPage> {
         _tafs = tafs.reports;
         _queried = !tafs.failed;
         if (errors > 0 || tafs.failed) {
-          _error = 'Refresh incomplete: '
-              '${errors > 0 ? "METAR request failed. " : ""}'
-              '${tafs.failed ? "TAF request failed. " : ""}'
-              'Retained reports are marked cached; verify independently.';
+          final warning = _store.warning(_observations);
+          _error = [
+            'Refresh incomplete.',
+            if (errors > 0) warning ?? 'METAR refresh incomplete.',
+            if (tafs.failed) 'TAF request failed.',
+            'Check the times of cached reports.',
+          ].join(' ');
         }
       });
     } finally {

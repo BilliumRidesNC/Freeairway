@@ -24,6 +24,25 @@ void main() {
     store.dispose();
   });
 
+  testWidgets('a rejected observation is distinct from a request failure',
+      (tester) async {
+    final row = fixtureMetar('KAAA', DateTime.now().toUtc())
+      ..['icaoId'] = 'KBBB';
+    final store = StationStore((_) async => http.Response(jsonEncode([row]), 200));
+    await tester.pumpWidget(MaterialApp(home: FlightWeatherPage(
+      store: store, initial: const {}, demo: false,
+      waypoints: const [WeatherWaypoint('VOR', null)],
+      corridor: const ['KBBB'],
+    )));
+    await tester.tap(find.text('Refresh METARs & TAFs'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Invalid or conflicting METARs: 1'), findsOneWidget);
+    expect(find.textContaining('METAR request failed'), findsNothing);
+    expect(store.missing('KBBB'), 'Invalid or conflicting METAR');
+    await tester.pumpWidget(const SizedBox());
+    store.dispose();
+  });
+
   testWidgets('route weather reports deferral without inventing a no-report result',
       (tester) async {
     var calls = 0;
