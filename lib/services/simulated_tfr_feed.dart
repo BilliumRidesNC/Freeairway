@@ -192,8 +192,11 @@ class SimulatedTfrFeed {
       _reviewText = List.unmodifiable({..._reviewText, ...readable});
       rethrow;
     }
+    final pending = _partial;
     if (rows.length < _seenRows ||
-        (prior != null && !candidate._extends(prior))) {
+        (prior != null && !candidate._extends(prior)) ||
+        (pending != null &&
+            !pending.notices.keys.every(candidate.notices.containsKey))) {
       return TfrSync.outOfOrder;
     }
     if (value['complete'] != true || value['count'] is! int ||

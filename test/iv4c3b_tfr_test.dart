@@ -130,7 +130,7 @@ void main() {
     expect(feed.lastComplete, same(cancelled));
   });
 
-  test('rejects unknown changes, duplicate IDs and sequence gaps', () async {
+  test('rejects unknown changes and duplicate IDs', () async {
     await feed.refresh();
     final good = feed.lastComplete;
     for (final change in [
@@ -146,8 +146,10 @@ void main() {
       expect(feed.status, TfrSync.invalid);
       expect(feed.lastComplete, same(good));
     }
-    batch = jsonDecode(fixture);
-    batch['events'][0]['sequence'] = 2;
+  });
+
+  test('rejects a sequence gap at a current source time', () async {
+    issue['sequence'] = 2;
     await feed.refresh();
     expect(feed.status, TfrSync.invalid);
   });
@@ -255,6 +257,21 @@ void main() {
     await feed.refresh();
     expect(feed.status, TfrSync.simulated);
     expect(feed.lastComplete!.notices, contains('SIM-NEW'));
+  });
+
+  test('the same event count cannot hide a missing partial notice', () async {
+    await feed.refresh();
+    append({...issue, 'id': 'SIM-NEW', 'text': 'SIM pending review'});
+    batch['complete'] = false;
+    await feed.refresh();
+    expect(feed.status, TfrSync.partial);
+    batch['complete'] = true;
+    batch['events'][1]['id'] = 'SIM-OTHER';
+    await feed.refresh();
+    expect(feed.status, TfrSync.outOfOrder);
+    expect(feed.partial!.notices, contains('SIM-NEW'));
+    expect(feed.reviewText, contains('SIM pending review'));
+    expect(feed.lastComplete!.asOf, epoch);
   });
 
   test('older, truncated or rewritten snapshots cannot erase a known change',
