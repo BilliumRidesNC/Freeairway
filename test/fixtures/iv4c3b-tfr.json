@@ -1,0 +1,27 @@
+{
+  "format": "freeairway-sim-tfr-v1",
+  "scope": "SIM-KGSO-KATL",
+  "asOf": "2026-12-31T23:45:00Z",
+  "complete": true,
+  "count": 1,
+  "events": [
+    {
+      "sequence": 1,
+      "action": "issue",
+      "id": "SIM-001",
+      "issued": "2026-12-31T23:30:00Z",
+      "text": "SIMULATION ONLY. Exercise area. Two UTC windows. See exercise exceptions.",
+      "applicability": "Exercise aircraft",
+      "exceptions": "Exercise observers with permission",
+      "lower": "SFC",
+      "upper": "4500 FT MSL inclusive",
+      "timing": "fixed",
+      "schedule": "Two separate exercise periods across the year boundary",
+      "windows": [
+        {"start": "2026-12-31T23:50:00Z", "end": "2027-01-01T00:05:00Z"},
+        {"start": "2027-01-01T00:10:00Z", "end": "2027-01-01T00:20:00Z"}
+      ],
+      "geometry": {"type": "Circle", "center": [-82.3, 34.8], "radiusNm": 6.5}
+    }
+  ]
+}
