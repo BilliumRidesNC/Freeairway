@@ -34,6 +34,11 @@
       "navaids": 12
     }
   },
+  "nationalAirspace": {
+    "classCounts": {"B": 369, "C": 340, "D": 578},
+    "vertices": 4151323,
+    "exclusions": 5
+  },
   "classCounts": {
     "C": 80,
     "D": 106,

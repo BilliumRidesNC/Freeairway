@@ -38,7 +38,7 @@ void main() {
       registry:DateTime.utc(2026,12,21),online:false,demo:false,packIssue:false,
       checking:false,routeError:true,saveError:false,tileError:false,
       installed:4,damaged:1,failedWx:2).report;
-    expect(report,contains('Regional airspace • Expired'));
+    expect(report,contains('US B/C/D airspace • Expired'));
     expect(report,contains('VFR sectionals • Within dates'));
     expect(report,contains('Registry snapshot • 2026-12-21'));
     expect(report,contains('failed station requests 2'));

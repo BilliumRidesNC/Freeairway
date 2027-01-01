@@ -2,7 +2,6 @@
 """Generate and audit the Dec 24 regional NASR data from official source archives."""
 import argparse
 import base64
-import gzip
 import hashlib
 import json
 from pathlib import Path
@@ -57,8 +56,9 @@ def run(output, lock=None):
         subprocess.run(["python3", str(ROOT / "scripts/update_nasr.py"), "--input", str(csv_dir),
                         "--output", str(output), "--states", *STATES, "--cycle", CYCLE], check=True)
         airfile = output / "airspace_preview.json.gz"
-        build(root / "airspace.zip", airfile, pinned=lock is not None, bounds=BOUNDS,
-              expected=lock["classCounts"] if lock else {})
+        regional_counts, names = build(root / "airspace.zip", airfile, pinned=lock is not None, bounds=BOUNDS,
+              expected=lock["classCounts"] if lock else {},
+              national=lock.get("nationalAirspace") if lock else None)
     counts = {}
     all_ids = set()
     examples = {}
@@ -75,10 +75,10 @@ def run(output, lock=None):
             assert BOUNDS[0] <= r["lon"] <= BOUNDS[2] and BOUNDS[1] <= r["lat"] <= BOUNDS[3], (state, r["id"])
         counts[state] = {"airports": len(airports), "navaids": len(rows) - len(airports)}
         examples[state] = [r["id"] for r in airports if r["id"] in REQUIRED_IDS[state]]
-    data = json.loads(gzip.decompress(airfile.read_bytes()))
-    names = sorted({f["name"] for f in data["features"]})
     audit = {"cycle": CYCLE, "bounds": list(BOUNDS), "sha256": hashes,
-             "counts": counts, "classCounts": data["classCounts"], "examples": examples}
+             "counts": counts, "classCounts": regional_counts, "examples": examples}
+    if lock and "nationalAirspace" in lock:
+        audit["nationalAirspace"] = lock["nationalAirspace"]
     if lock and audit != lock:
         raise ValueError("Regional data differs from audited lock")
     (output / "regional-audit.json").write_text(json.dumps(audit, indent=2) + "\n")

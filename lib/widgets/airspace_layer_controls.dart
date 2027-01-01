@@ -35,7 +35,7 @@ class _AirspaceLayerControlsState extends State<AirspaceLayerControls> {
       SwitchListTile(
         title: const Text('FAA vector airspace (preview)'),
         subtitle: Text(widget.available
-            ? 'Regional B/C/D only • offline • ground test'
+            ? 'Nationwide US B/C/D • offline • ground test'
             : 'Airspace pack unavailable in this build'),
         value: _enabled,
         onChanged: !widget.available ? null : (value) {
@@ -62,7 +62,7 @@ class _AirspaceLayerControlsState extends State<AirspaceLayerControls> {
               widget.onClassesChanged(Set.of(_classes));
             },
           ),
-        const Text('Gray dotted line: regional selection envelope. Amber dotted: exclusion record. Class E and special-use airspace not included. Verify official FAA information.', style: TextStyle(fontSize: 11, color: Colors.amberAccent)),
+        const Text('Amber dots mark exclusion records. Foreign airspace, A, E, special-use airspace and TFRs omitted. Verify official FAA information.', style: TextStyle(fontSize: 11, color: Colors.amberAccent)),
       ],
     ],
   );

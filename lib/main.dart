@@ -1352,7 +1352,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                     bounds.southWest.longitude, bounds.northEast.latitude, bounds.northEast.longitude);
                 final pack = _airspacePack;
                 final outside = pack != null &&
-                    (!pack.covers(bounds.southWest) || !pack.covers(bounds.northEast));
+                    !pack.coversBox(bounds.southWest.longitude, bounds.southWest.latitude,
+                        bounds.northEast.longitude, bounds.northEast.latitude);
                 if (mounted && ((pos.zoom - _zoom).abs() >= 0.25 ||
                     (pos.zoom * 2).floor() != (_zoom * 2).floor() ||
                     centerPack != _centerPack || extent != _chartExtent || outside != _airspaceViewportOutside ||
@@ -1401,22 +1402,14 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
               if (_route.length >= 2)
                 PolylineLayer(
                   polylines: [
-                    Polyline(
-                      points: _route.map((w) => w.pos).toList(),
-                      strokeWidth: 4.0,
-                      color: const Color(0xFFFF2EE6),
-                    ),
-                    if (_highlightedLegIndex != null &&
-                        _highlightedLegIndex! >= 0 &&
-                        _highlightedLegIndex! < _route.length - 1)
-                      Polyline(
-                        points: [
-                          _route[_highlightedLegIndex!].pos,
-                          _route[_highlightedLegIndex! + 1].pos,
-                        ],
-                        strokeWidth: 6.0,
-                        color: const Color(0xFF00E5FF),
-                      ),
+                    for (var i = 1; i < _route.length; i++)
+                      for (final segment in mapLeg(_route[i - 1].pos, _route[i].pos))
+                        Polyline(
+                          points: segment,
+                          strokeWidth: _highlightedLegIndex == i - 1 ? 6.0 : 4.0,
+                          color: _highlightedLegIndex == i - 1
+                              ? const Color(0xFF00E5FF) : const Color(0xFFFF2EE6),
+                        ),
                   ],
                 ),
               if (_showAirspace && _zoom >= _airspaceMinZoom && _routeReview != null) ...[
@@ -1678,7 +1671,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       if (_showAirspace && air != null) ...[
         if (now.isBefore(air.effective) || !now.isBefore(air.expires)) air.notice(now).split('\n').first,
         if (_airspaceViewportOutside) 'Incomplete airspace coverage',
-        _zoom < _airspaceMinZoom ? 'Zoom in for B/C/D only' : 'B/C/D only • Amber: possible overlap',
+        _zoom < _airspaceMinZoom ? 'Zoom in for US B/C/D only' : 'US B/C/D only • No live TFRs',
       ],
     ].join('\n');
     return MapInfoPanel(
@@ -1702,8 +1695,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             Text(
               '${_airspacePack!.notice(now)}\n'
               '${_zoom < _airspaceMinZoom ? "Zoom in to display boundaries" : "B/C/D only • Tap inside outlines"}\n'
-              '${_airspaceViewportOutside ? "VIEW EXTENDS BEYOND COVERAGE — incomplete" : "Outside outlined regional coverage: incomplete"}\n'
-              'Class E, special-use & SFRA/FRZ not shown\n'
+              '${_airspaceViewportOutside ? "VIEW EXTENDS BEYOND COVERAGE — incomplete" : "US records only • Foreign airspace excluded"}\n'
+              'A, E, special-use, TFRs & SFRA/FRZ omitted\n'
               'Amber route: possible or unresolved preview overlap',
               style: const TextStyle(fontSize: 9.5, color: Colors.amberAccent)),
         ],
@@ -2045,7 +2038,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     if (pack == null || points.length < 2) return;
     _reviewTimer = Timer(const Duration(milliseconds: 180), () async {
       try {
-        final result = await compute(reviewRouteAirspace, RouteAirspaceRequest(pack, points));
+        final result = await compute(reviewRouteAirspace, RouteAirspaceRequest.indexed(pack, points));
         if (mounted && generation == _reviewGeneration) {
           setState(() => _routeReview = result);
         }
@@ -2082,9 +2075,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     if (reviews == null || index >= reviews.length) return const SizedBox.shrink();
     final review = reviews[index];
     final coverage = switch (review.coverage) {
-      RouteCoverage.withinRegion => 'Within regional selection envelope',
-      RouteCoverage.partial => 'Partial regional coverage — only covered portion reviewed',
-      RouteCoverage.outside => 'Outside regional coverage — not reviewed',
+      RouteCoverage.withinRegion => 'US B/C/D catalog only • Foreign airspace excluded',
+      RouteCoverage.partial => 'Partial US coverage • Only US B/C/D reviewed',
+      RouteCoverage.outside => 'Outside US search areas — not reviewed',
       RouteCoverage.unsupported => 'Route geometry unsupported — not reviewed',
     };
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -2419,7 +2412,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         const SizedBox(height: 4),
         Text(_airspacePack?.notice(DateTime.now().toUtc()) ?? 'Airspace data unavailable in this build.',
             style: const TextStyle(fontSize: 10.5, color: Colors.amberAccent)),
-        const Text('All regional B/C/D records, independent of class filters. Displayed straight map legs only; not geodesic, terrain, climb/descent, active status or clearance. Class E, special-use airspace and SFRA/FRZ excluded. Verify current FAA sources and NOTAMs. Enable airspace overlay to see amber portions.',
+        const Text('All US B/C/D records, independent of class filters. Displayed straight map legs only; not geodesic, terrain, climb/descent, active status or clearance. Class A, E, special-use airspace, TFRs and SFRA/FRZ excluded. Verify current FAA sources and NOTAMs. Enable airspace overlay to see amber portions.',
             style: TextStyle(fontSize: 10.5, color: Colors.white60)),
         if (_route.length >= 2 && _airspacePack != null && _routeReview == null)
           Text(_reviewFailed ? 'Airspace calculation unavailable.' : 'Reviewing route…',
@@ -2610,8 +2603,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final pack = _airspacePack;
     if (pack == null || !pack.covers(point)) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Outside available regional airspace coverage. Verify official FAA data.')));
-      return; // No detail claims outside the regional preview.
+        content: Text('Outside US airspace search areas. Verify official FAA data.')));
+      return; // No detail claims outside US search areas.
     }
     final matches = pack.at(point, _airspaceClasses).toList();
     if (matches.isEmpty) return;
@@ -2814,7 +2807,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                       style: TextStyle(color: Colors.amberAccent)),
                 const Text('Weather • Hollow gray: not yet retrieved or no eligible station. Filled gray: no usable report. Amber: cached, stale or failed. The national weather index includes hidden states within 25 NM of mapped legs.',
                     style: TextStyle(fontSize: 12, color: Colors.white70)),
-                const Text('Airport regions affect airport/navaid discovery; airspace uses its separate regional envelope. DC accompanies VA. B/C/D only; Class E, special-use and Washington SFRA/FRZ not represented. Verify official FAA data before flight.',
+                const Text('Airport regions affect airport/navaid discovery only. DC accompanies VA. US B/C/D airspace is independent of these settings. Class A, E, special-use, TFRs and Washington SFRA/FRZ omitted. Verify official FAA data before flight.',
                     style: TextStyle(fontSize: 11, color: Colors.white70)),
                 if (_availablePacks.isNotEmpty) ...[
                   Text(
@@ -2823,7 +2816,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                   ),
                   const SizedBox(height: 4),
                   if (_stateById.isNotEmpty)
-                    const Text('50 states + DC • Search by exact airport or VOR ID nationwide. Enable states for markers and name search. With 6+ regions, weather refresh prioritizes the route and up to 300 stations near map center. Charts and airspace remain regional.',
+                    const Text('50 states + DC • Search by exact airport or VOR ID nationwide. Enable states for markers and name search. With 6+ regions, weather refresh prioritizes the route and up to 300 stations near map center. Sectional charts remain regional.',
                       style: TextStyle(fontSize: 12, color: Colors.white70)),
                   RegionControls(
                     initial: draft ?? _selection,
