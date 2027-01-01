@@ -21,6 +21,12 @@ class AlphaGate(unittest.TestCase):
         check_airspace(air)
         with self.assertRaisesRegex(ValueError, 'incomplete'):
             check_airspace(dict(air, features=air['features'][:-1]))
+        airway = next(r for r in air['features'] if r['class']=='AWY')
+        oid = airway['chartIds'][0]
+        airway['chartIds'][0] = 5139
+        with self.assertRaisesRegex(ValueError, 'airway chart'):
+            check_airspace(air)
+        airway['chartIds'][0] = oid
         air['features'][0]['geometry']['rings'][0] = ''
         with self.assertRaisesRegex(ValueError, 'Truncated'):
             check_airspace(air)

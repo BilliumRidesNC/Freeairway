@@ -44,6 +44,18 @@ void main() {
     Set<String> at(double lat, double lon) =>
         data.at(LatLng(lat, lon), kinds).map((e) => e.id).toSet();
     for (final (lat, lon, id) in const [
+      (56.39604, -142.79115, 'A-Control 1487H'),
+      (56.29872, -153.25303, 'A-Woody Island High'),
+      (59.14278, -147.26833, 'REF-Control 1487H'),
+      (59.14278, -147.26833, 'REF-Woody Island High'),
+      (28.49612, -97.56073, 'S-A632D-0'),
+      (28.225245, -98.80806, 'S-R6312-1'),
+      (39.8092, -118.38896, 'S-R4813A-0'),
+      (63.7432, -145.24276, 'S-MBUFFALO-1'),
+      (48.58270, -93.41736, 'AW-C-T797'),
+      (62.64725, -163.72811, 'AW-A-T369'),
+      (54.87892, -131.31177, 'REF-AW-A-V309'),
+      (62.70991, -141.44329, 'REF-AW-A-V444'),
       (36.0978, -79.9373, 'A-US'),
       (61.17, -150.0, 'A-AK'),
       (64.5, -165.44, 'A-AK'),
@@ -80,6 +92,12 @@ void main() {
     expect(at(21.31, -157.92), isNot(contains('A-HI')));
     expect(at(55.3, -162.7), isNot(contains('A-AK')));
     expect(at(25.0, -86), isNot(contains('A-Gulf Of America High')));
+    expect(ids['S-R6312-1']!.lower, startsWith('1000 FT AGL'));
+    expect(ids['S-R6312-1']!.exclusion, isFalse);
+    expect(ids['S-A381-1']!.exclusion, isTrue);
+    expect(ids['AW-C-V9']!.boxes.every((b) => b.south > 23), isTrue);
+    expect(ids['AW-C-T797']!.remarks, contains('Border links'));
+    expect(at(49.1, -93.78), isNot(contains('AW-C-T797')));
     expect(ids['E-0']!.lower, '700 FT AGL');
     expect(ids['E-20']!.lower, 'SFC');
     expect(ids['E-20']!.upper, '7500 FT MSL • exclusive');
@@ -108,7 +126,7 @@ void main() {
     final cases =
         jsonDecode(File('test/fixtures/iv4c2-routes.json').readAsStringSync())
             as List;
-    expect(cases.length, 4);
+    expect(cases.length, 9);
     LatLng point(List p) =>
         LatLng((p[0] as num).toDouble(), (p[1] as num).toDouble());
     for (final row in cases) {

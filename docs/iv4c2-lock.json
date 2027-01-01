@@ -34,6 +34,30 @@
       "file": "sea.zip",
       "url": "https://maritimeboundaries.noaa.gov/downloads/USMaritimeLimitsAndBoundariesSHP.zip",
       "sha256": "48965b82bef1bc7611d94c2d52d4cd45ef5fd9e63897c650b00d9f739e9e11b6"
+    },
+    "Boundary_Airspace": {
+      "file": "Boundary_Airspace.jsonl",
+      "url": "https://services6.arcgis.com/ssFJjBXIUyZDrSYZ/ArcGIS/rest/services/Boundary_Airspace/FeatureServer/0/query?where=1%3D1&outFields=*&f=geojson",
+      "records": 495,
+      "sha256": "2711425d55f551d1441a441ec14c547b72556ec22ae55db0a34f5a53f1916ff5"
+    },
+    "Special_Use_Airspace": {
+      "file": "Special_Use_Airspace.jsonl",
+      "url": "https://services6.arcgis.com/ssFJjBXIUyZDrSYZ/ArcGIS/rest/services/Special_Use_Airspace/FeatureServer/0/query?where=1%3D1&outFields=*&f=geojson",
+      "records": 1547,
+      "sha256": "a159ce136b003ed5a0f015f675a65f4e04a7f261cd2412346f3fdf2c05579cef"
+    },
+    "ATS_Route": {
+      "file": "ATS_Route.jsonl",
+      "url": "https://services6.arcgis.com/ssFJjBXIUyZDrSYZ/ArcGIS/rest/services/ATS_Route/FeatureServer/0/query?where=1%3D1&outFields=*&f=geojson&orderByFields=OBJECTID&resultOffset={offset}&resultRecordCount=1000",
+      "records": 18357,
+      "sha256": "d952abe45effb408bb0f54569b5863d791ca9b2dd277a3a6935942816ea99a8e"
+    },
+    "Route_Airspace": {
+      "file": "Route_Airspace.jsonl",
+      "url": "https://services6.arcgis.com/ssFJjBXIUyZDrSYZ/ArcGIS/rest/services/Route_Airspace/FeatureServer/0/query?where=1%3D1&outFields=*&f=geojson&orderByFields=OBJECTID&resultOffset={offset}&resultRecordCount=1000",
+      "records": 5263,
+      "sha256": "870bdd585b0f1ea037c6509774de27e48007f99ef7411d919b98ccb0753cf5bf"
     }
   },
   "counts": {
@@ -41,7 +65,7 @@
     "C": 340,
     "D": 578,
     "E": 4340,
-    "A": 22,
+    "A": 24,
     "MOA": 702,
     "R": 531,
     "W": 211,
@@ -49,7 +73,7 @@
     "ALERT": 62,
     "NSA": 16,
     "AWY": 824,
-    "RULE": 3
+    "RULE": 10
   },
   "exclusions": 239
 }

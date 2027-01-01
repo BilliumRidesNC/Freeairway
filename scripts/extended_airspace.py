@@ -11,6 +11,8 @@ import subprocess
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
+from faa_chart_geometry import (SUA_MATCH, alaska_high, chart_index, download_chart,
+                                reviewed_component, route_shapes, UNLINKED)
 from osgeo import ogr, osr
 from build_airspace_preview import limit, packed_rings, SHA256
 
@@ -139,11 +141,12 @@ def arc(center, nm, start=0, end=360):
     return pts
 
 
-def surface_geom(surface):
+def surface_geom(surface, anchor=False):
     require(surface.get('srsName').upper().endswith(':CRS84'), 'Unexpected coordinates')
-    segments = []
+    segments, lines = [], set()
     for part in surface.iter():
         if part.tag in ('LinearRing', 'LineStringSegment'):
+            lines.add(len(segments))
             segments.append([tuple(map(float,p.text.split())) for p in part.iter('pos')])
         elif part.tag in ('CircleByCenterPoint','ArcByCenterPoint'):
             meters = {'NM':1852, 'MI':1609.344, 'FT':0.3048}[part.find('radius').get('uom')]
@@ -158,7 +161,16 @@ def surface_geom(surface):
         d = math.dist(segment[-1], segments[(i+1) % len(segments)][0])
         require(d < .013, 'Unreviewed gap in special-use area')
         uncertain |= d > .0002
-        points.extend(segment[:-1] if d <= .0002 else segment)
+        if anchor:
+            # Preserve the explicit AIXM line vertices at BOTH ends of an
+            # adjoining arc. No artificial chord across a rounded junction.
+            if i not in lines:
+                start = 1 if (i-1) % len(segments) in lines else 0
+                points.extend(segment[start:-1])
+            else:
+                points.extend(segment if (i+1) % len(segments) not in lines else segment[:-1])
+        else:
+            points.extend(segment[:-1] if d <= .0002 else segment)
     require(len(points) >= 3 and len(list(surface.iter('exterior'))) == 1 and
             surface.find('.//interior') is None, 'Unknown SUA surface')
     return polygon(points), uncertain
@@ -182,7 +194,8 @@ def sua_limit(volume, side):
     return label + (' • '+bound.lower() if bound in ('INCLUSIVE','EXCLUSIVE') else '')
 
 
-def saa(path):
+def saa(path, charts):
+    checked = set()
     with ZipFile(path) as z:
         sub = z.read('SAA-AIXM_5_Schema/SaaSubscriberFile.zip')
     with ZipFile(io.BytesIO(sub)) as z:
@@ -204,13 +217,14 @@ def saa(path):
             modes = sorted({t.text for t in root.iter('workingHours')})
             hours = ' / '.join(modes).replace('TIMSH','Scheduled') or 'Hours unknown'
             for i, comp in enumerate(s.iter('AirspaceGeometryComponent')):
+                key = s.findtext('designator') + '-' + str(i)
                 op = comp.findtext('operation')
                 require(op in ('BASE','UNION','SUBTR'), filename)
                 v = comp.find('.//AirspaceVolume')
                 dep = v.find('.//theAirspace')
                 uncertain = False
                 if dep is None:
-                    g, uncertain = surface_geom(v.find('.//Surface'))
+                    g, uncertain = surface_geom(v.find('.//Surface'), SUA_MATCH.get(key) in (1079,1081))
                 else:
                     ref = spaces[dep.get('{http://www.w3.org/1999/xlink}href')[1:]]
                     for j, c in enumerate(sorted(ref.iter('AirspaceGeometryComponent'),
@@ -227,11 +241,16 @@ def saa(path):
                             g = g.Union(x) if action == 'UNION' else g.Difference(x)
                 caveat = 'Published only • Activity unknown'
                 if not g.IsValid():
-                    print('Review SUA topology', filename, i, flush=True)
+                    require(key in SUA_MATCH and SUA_MATCH[key] not in (1079,1081),
+                            'Unexpected invalid chart component '+key)
+                    # Comparison only. Never pack a repaired SUA ring.
                     g = g.MakeValid()
                     uncertain = True
-                if uncertain:
-                    caveat += ' • Boundary uncertain, verify published description'
+                if uncertain or key in SUA_MATCH:
+                    require(key in SUA_MATCH, 'New component mismatch '+key)
+                    g, provenance = reviewed_component(charts, key, kind, s.findtext('name'), g)
+                    checked.add(key)
+                    caveat += ' • ' + provenance
                 if kind == 'MOA':
                     caveat += ' • MOA alone does not establish a prohibition'
                 if op == 'SUBTR':
@@ -239,6 +258,9 @@ def saa(path):
                 yield record(f"S-{s.findtext('designator')}-{i}", kind, s.findtext('name'),
                              sua_limit(v, 'lower'), sua_limit(v,'upper'), shape(g),
                              caveat, hours, op=='SUBTR', definition)
+
+
+    require(checked == set(SUA_MATCH), 'Missing reviewed component')
 
 
 def table(archive, basename):
@@ -270,8 +292,8 @@ def united(shapes):
     return m.UnionCascaded()
 
 
-def corridor(a, b, projections):
-    # Nominal 4 NM screening buffer, never a claim of legal width. Reuse
+def review_window(a, b, projections):
+    # Search only for chart gaps. These buffers must never be drawn. Reuse
     # local azimuthal equidistant frames for nearby segments.
     if abs(b[0]-a[0]) > 180:
         a,b = [(x+360 if x<0 else x,y) for x,y in (a,b)]
@@ -318,10 +340,19 @@ def airways(inputs):
     for r in table(inputs['AWY'],'AWY_SEG_ALT'):
         if r['REGULATORY']=='Y' and r['AWY_ID'][0] in 'VTGR':
             routes[(r['AWY_ID'],r['AWY_LOCATION'])].append(r)
+    groups = route_shapes(inputs, routes)
     projections = {}
     total = Counter()
     for (ident,area), rows in routes.items():
-        shapes = []
+        charts = groups[ident,area]
+        ids = sorted(i for i,_,_ in charts)
+        g = united(p for _,_,p in charts)
+        require(g.IsValid(), 'Invalid chart union '+ident)
+        guard, border = [], []
+        def contains(pt):
+            p = ogr.Geometry(ogr.wkbPoint)
+            p.AddPoint_2D(*pt)
+            return g.Intersects(p)
         for r,t in zip(rows,rows[1:]):
             require(t['FROM_POINT']==r['TO_POINT'], 'Broken airway sequence')
             if r['AWY_SEG_GAP_FLAG']!='N':
@@ -329,17 +360,48 @@ def airways(inputs):
                 continue
             a,b = resolve(r),resolve(t)
             if a is None or b is None:
-                total['border'] += 1
+                # No synthetic line to a national border. Use the chart
+                # polygon, retain the unresolved sequence for review.
+                pt = a or b
+                if pt is None:
+                    status = 'two border labels'
+                elif contains(pt):
+                    status = 'named fix in chart'
+                else:
+                    status = 'check endpoint'
+                    guard.append(review_window(pt,pt,projections))
+                total[status] += 1
+                border.append([r['POINT_SEQ'],status])
                 continue
-            shapes.append(corridor(a,b,projections))
-            total['mapped'] += 1
-        if shapes:
-            yield record(f'AW-{area}-{ident}', 'AWY', ident+' • nominal screening corridor',
-                         'Normally 1200 FT AGL', 'Normally below 18000 FT MSL',
-                         shape(united(shapes)),
-                         '±4 NM reference only • Width, exclusions, altitude and border segments require JO 7400.11M review')
-    print('Regulatory airway segments', dict(total),flush=True)
-    require(total['border']==66 and total['gap']==144 and total['mapped']==12232, 'Re-audit airway gaps')
+            total['named'] += 1
+            if not (contains(a) and contains(b)):
+                guard.append(review_window(a,b,projections))
+                total['guard'] += 1
+        note = 'FAA enroute chart • Check width, altitude, exceptions and international limits'
+        if border:
+            note += ' • Border links require review. No inferred endpoints.'
+        if set(ids).intersection(UNLINKED):
+            note += ' • Includes a geometry-based match'
+        if ident=='V9':
+            note += ' • Invalid chart flare omitted'
+        key = f'AW-{area}-{ident}'
+        row = record(key, 'AWY', ident+' • chart reference',
+                     'Normally 1200 FT AGL', 'Normally below 18000 FT MSL',
+                     shape(g), note)
+        row['chartIds'] = ids
+        row['borderReview'] = border
+        yield row
+        total['corridors'] += sum(kind=='CORRIDOR' for _,kind,_ in charts)
+        total['flares'] += sum(kind=='FLARE' for _,kind,_ in charts)
+        if guard:
+            total['reviews'] += 1
+            yield record('REF-'+key,'RULE',ident+' • review airway limits',
+                         'Verify FAA limits','Verify FAA limits',shape(united(guard)),
+                         'Chart and route data differ • Search window only, no boundary inferred')
+    print('Regulatory airway audit', dict(total),flush=True)
+    require(total['gap']==144 and total['named']==12232 and
+            sum(total[k] for k in ('named fix in chart','two border labels','check endpoint'))==66,
+            'Re-audit airway gaps')
 
 
 def chains(layer, regions):
@@ -429,7 +491,7 @@ def rule_areas(inputs):
     yield 'HI',united(polygon(line).MakeValid() for line in chains(shore,{'Hawaiian Islands'}))
 
 
-def high_areas(inputs, offshore):
+def high_areas(inputs, offshore, charts):
     # Sections 2001, 2002 and 6001. Keep the general high-altitude rules
     # separate from E2-E7 and from offshore designations under section 2003.
     areas = dict(rule_areas(inputs))
@@ -503,11 +565,15 @@ def high_areas(inputs, offshore):
             g = g.Difference(san_juan)
             note += ' • Approximate FIR joins, verify exceptions'
         if name in ('Woody Island High','Control 1487H'):
-            # FIR and coastal arcs or the lower subareas differ. Keep
-            # candidates distinct from reviewed common lateral limits.
-            yield record('REF-'+name,'RULE',name+' • lookup only',lower,ceiling+' • verify',
-                         shape(g,0.00004),
-                         'Offshore A unresolved • 149.5 NM arc conflicts with current TED coordinates. E7 search aid only. Verify §2003.')
+            actual = alaska_high(charts, name, inverse)
+            note = 'FAA chart polygon • Published start differs from 149.5 NM TED arc. Verify §2003.'
+            yield record('A-'+name, 'A',name,lower,'FL450 inclusive',shape(actual),note)
+            # Guard the written vertex, both chart endpoints, and the narrow
+            # seam to the last shared vertex. Never draw this search envelope.
+            guard = polygon([(-148.93,58.32),(-148.93,58.35),(-147.26,59.17),
+                             (-147.17,59.17),(-147.17,59.06)])
+            yield record('REF-'+name,'RULE',name+' • disputed join',lower,'FL450 • verify',
+                         shape(guard),note)
         else:
             yield record('A-'+name,'A',name,lower,ceiling+' inclusive',shape(g,0.00004),note)
 
@@ -523,7 +589,10 @@ def fetch_inputs(folder, archive, nav=None, cache=None):
                 paths[key] = Path(cache)/spec['file']
             else:
                 paths[key] = folder/spec['file']
-                subprocess.run(['curl','--fail','--location','--retry','3','--max-time','240',
+                if 'records' in spec:
+                    download_chart(spec, paths[key])
+                else:
+                    subprocess.run(['curl','--fail','--location','--retry','3','--max-time','240',
                                 '--output',str(paths[key]),spec['url']],check=True)
         with paths[key].open('rb') as stream:
             require(hashlib.file_digest(stream,'sha256').hexdigest()==spec['sha256'],key+' changed')
@@ -541,8 +610,9 @@ def extend(output, paths):
                     break
                 yield json.loads(line.rstrip(',\n'))
         yield from class_e(paths['air'],offshore)
-        yield from saa(paths['saa'])
-        yield from high_areas(paths,offshore)
+        charts = chart_index(paths)
+        yield from saa(paths['saa'], charts)
+        yield from high_areas(paths,offshore,charts)
         yield from airways(paths)
 
     with gzip.open(output,'rt') as src:

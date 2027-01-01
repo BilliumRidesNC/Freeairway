@@ -83,9 +83,50 @@ class ExtendedAirspaceTest(unittest.TestCase):
         self.assertEqual(circle[0],circle[-1])
 
     def test_airway_crossing_does_not_span_the_world(self):
-        from extended_airspace import corridor, pieces
-        geoms=list(pieces(corridor((179.8,52),(-179.8,52),{})))
+        from extended_airspace import review_window, pieces
+        geoms=list(pieces(review_window((179.8,52),(-179.8,52),{})))
         self.assertEqual(len(geoms),2)
         for g in geoms:
             west,east,_,_=g.GetEnvelope()
             self.assertLess(east-west,1)
+
+    def test_chart_crosswalk_preserves_altitude_specific_footprints(self):
+        from extended_airspace import rect
+        from faa_chart_geometry import reviewed_component, SUA_MATCH
+        self.assertEqual(len(SUA_MATCH), 29)
+        base = rect(-95,29,-89,30)
+        part = rect(-93,29.1,-92,29.3)
+        index = {('Special_Use_Airspace',1079):
+                 (dict(NAME='A-381',TYPE_CODE='A'),base)}
+        result, _ = reviewed_component(index,'A381-1','ALERT','A-381 GULF',part)
+        self.assertTrue(part.Equals(result))
+        with self.assertRaises(ValueError):
+            reviewed_component(index,'A381-1','ALERT','A-381 GULF',rect(-96,28,-95,29))
+
+    def test_wrong_chart_or_shelf_is_rejected(self):
+        from extended_airspace import rect
+        from faa_chart_geometry import reviewed_component
+        source = rect(-82,29,-81,30)
+        meta = dict(NAME='R-2906',TYPE_CODE='R',EXCLUSION='0')
+        index = {('Special_Use_Airspace',406):(meta,source)}
+        with self.assertRaises(ValueError):
+            reviewed_component(index, 'R2906-0','R','R-2907B',source)
+        with self.assertRaises(ValueError):
+            reviewed_component(index,'R2906-0','R','R-2906',rect(-82,29,-81.5,30))
+        meta['EXCLUSION']='1'
+        with self.assertRaises(ValueError):
+            reviewed_component(index, 'R2906-0','R','R-2906',source)
+
+    def test_chart_pagination_rejects_truncation_and_duplicates(self):
+        from unittest.mock import patch
+        from faa_chart_geometry import download_chart
+        with tempfile.TemporaryDirectory() as d:
+            target = Path(d)/'geo.ndjson'
+            spec = dict(url='https://example.invalid/',records=2)
+            feature = dict(id=1,properties={'OBJECTID':1})
+            for rows in ([feature], [feature,feature]):
+                def write_page(args, check):
+                    Path(args[-2]).write_text(json.dumps({'features':rows}))
+                with patch('faa_chart_geometry.subprocess.run', side_effect=write_page):
+                    with self.assertRaises(ValueError):
+                        download_chart(spec,target)

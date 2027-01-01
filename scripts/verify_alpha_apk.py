@@ -57,6 +57,18 @@ def check_airspace(air):
                     and not r['id'].startswith('E-HIGH-')) ==
             {'CLASS_E2':511, 'CLASS_E3':69, 'CLASS_E4':272, 'CLASS_E5':3342,
              'CLASS_E6':66, 'CLASS_E7':78}, 'Class E coverage incomplete')
+    references = [r for r in rows if r['class']=='AWY']
+    chart_ids = [oid for r in references for oid in r.get('chartIds',[])]
+    border = [(r['id'],seq,flag) for r in references for seq,flag in r.get('borderReview',[])]
+    require(all(r.get('chartIds') for r in references) and
+            len(chart_ids)==len(set(chart_ids))==3450 and 5139 not in chart_ids and
+            len({(key,seq) for key,seq,_ in border})==66 and
+            Counter(flag for _,_,flag in border)==
+            {'named fix in chart':54,'two border labels':10,'check endpoint':2},
+            'Incomplete or invalid airway chart sources')
+    for name in ('Control 1487H','Woody Island High'):
+        require({(r['id'],r['class']) for r in rows if r['id'] in ('A-'+name,'REF-'+name)}==
+                {('A-'+name,'A'),('REF-'+name,'RULE')},'Missing Alaska boundary or caution')
     vertices = 0
     for row in rows:
         geom = row['geometry']

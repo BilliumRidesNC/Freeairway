@@ -2077,7 +2077,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final review = reviews[index];
     final broader = review.encounters.where((e) => !e.highlight).toList();
     final coverage = switch (review.coverage) {
-      RouteCoverage.withinRegion => 'US static review • Foreign airspace excluded',
+      RouteCoverage.withinRegion => 'US static review • Check international limits',
       RouteCoverage.partial => 'Partial US review • Check missing areas',
       RouteCoverage.outside => 'Outside US search areas — not reviewed',
       RouteCoverage.unsupported => 'Route geometry unsupported — not reviewed',
@@ -2091,7 +2091,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             style: TextStyle(fontSize: 10.5, color: Colors.white60)),
       for (final encounter in review.encounters.where((e) => e.highlight))
         _encounterDetails(encounter),
-      if (broader.any((e) => e.airspaceClass == 'RULE'))
+      if (broader.any((e) => e.id.startsWith('REF-AW-')))
+        const Text('Airway limits need review • Check FAA chart and designation',
+            style: TextStyle(fontSize: 11, color: Colors.amberAccent)),
+      if (broader.any((e) => e.airspaceClass == 'RULE' && !e.id.startsWith('REF-AW-')))
         const Text('Class A boundary unresolved • Check FAA designation',
             style: TextStyle(fontSize: 11, color: Colors.amberAccent)),
       if (broader.isNotEmpty)
@@ -2436,7 +2439,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         const SizedBox(height: 4),
         Text(_airspacePack?.notice(DateTime.now().toUtc()) ?? 'Airspace data unavailable in this build.',
             style: const TextStyle(fontSize: 10.5, color: Colors.amberAccent)),
-        const Text('Reviews all loaded classes along straight map legs regardless of filters. Amber marks B/C/D and special-use encounters only. Expand A/E for altitude rules and approximate airway references. Offshore and border coverage is partial. Terrain, pressure, activity, TFRs and SFRA/FRZ unverified. No clearance implied. Verify FAA sources and NOTAMs.',
+        const Text('Reviews all loaded classes along straight map legs regardless of filters. Amber marks B/C/D and special-use encounters only. Expand A/E for altitude rules and FAA chart references. Offshore and border coverage is partial. Terrain, pressure, activity, TFRs and SFRA/FRZ unverified. No clearance implied. Verify FAA sources and NOTAMs.',
             style: TextStyle(fontSize: 10.5, color: Colors.white60)),
         if (_route.length >= 2 && _airspacePack != null && _routeReview == null)
           Text(_reviewFailed ? 'Airspace calculation unavailable.' : 'Reviewing route…',
@@ -2630,7 +2633,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         content: Text('Outside US airspace search areas. Verify official FAA data.')));
       return; // No detail claims outside US search areas.
     }
-    final matches = pack.at(point, {..._airspaceClasses, if (_airspaceClasses.contains('A')) 'RULE'}).toList();
+    final matches = pack.at(point, {
+      ..._airspaceClasses,
+      if (_airspaceClasses.contains('A') || _airspaceClasses.contains('AWY')) 'RULE',
+    }).where((f) => f.airspaceClass != 'RULE' ||
+        _airspaceClasses.contains(f.id.startsWith('REF-AW-') ? 'AWY' : 'A')).toList();
     if (matches.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
         content: Text('No selected layer matches. Coverage and restrictions remain unverified.')));

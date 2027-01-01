@@ -12,7 +12,7 @@ const inventory = {
   'C': 340,
   'D': 578,
   'E': 4340,
-  'A': 22,
+  'A': 24,
   'MOA': 702,
   'R': 531,
   'W': 211,
@@ -20,7 +20,7 @@ const inventory = {
   'ALERT': 62,
   'NSA': 16,
   'AWY': 824,
-  'RULE': 3
+  'RULE': 10
 };
 const specialUse = {'MOA', 'P', 'R', 'W', 'ALERT', 'NSA'};
 const referenceLayers = {'RULE', 'AWY'};
@@ -132,6 +132,14 @@ class AirspacePack {
       'saa': '14c2ce2c8fd1e08450e5e8dfb4cd7f0cc3b4702b1c11898ee72d7fbf17e821d9',
       'states':
           '9cbfe171dad1555e11770c981d8f4db9e687a65c86f5bdae684eeb487e2e9b80',
+      'Boundary_Airspace':
+          '2711425d55f551d1441a441ec14c547b72556ec22ae55db0a34f5a53f1916ff5',
+      'Special_Use_Airspace':
+          'a159ce136b003ed5a0f015f675a65f4e04a7f261cd2412346f3fdf2c05579cef',
+      'ATS_Route':
+          'd952abe45effb408bb0f54569b5863d791ca9b2dd277a3a6935942816ea99a8e',
+      'Route_Airspace':
+          '870bdd585b0f1ea037c6509774de27e48007f99ef7411d919b98ccb0753cf5bf',
       'sea': '48965b82bef1bc7611d94c2d52d4cd45ef5fd9e63897c650b00d9f739e9e11b6'
     };
     final counts = <String, int>{};
