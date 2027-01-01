@@ -59,6 +59,9 @@ def run(output, lock=None):
         regional_counts, names = build(root / "airspace.zip", airfile, pinned=lock is not None, bounds=BOUNDS,
               expected=lock["classCounts"] if lock else {},
               national=lock.get("nationalAirspace") if lock else None)
+        if lock and 'nationalAirspace' in lock:
+            from extended_airspace import extend, fetch_inputs
+            extend(airfile, fetch_inputs(root, root / 'airspace.zip', root / 'NAV.zip'))
     counts = {}
     all_ids = set()
     examples = {}

@@ -55,3 +55,37 @@ class AirspaceImporterTest(unittest.TestCase):
             self.assertEqual(len(data["features"][0]["geometry"]["coordinates"]),2)
             with self.assertRaises(ValueError):
                 build(archive,out,pinned=True)
+
+
+class ExtendedAirspaceTest(unittest.TestCase):
+    def test_airspace_datum_and_qualifier(self):
+        from xml.etree.ElementTree import fromstring
+        from extended_airspace import sua_limit, e_limit
+        for unit, ref, value, expected in [
+                ('FT','SFC','GND','SFC'), ('FT','SFC','1200','1200 FT AGL'),
+                ('FT','MSL','1200','1200 FT MSL'), ('FL','STD','180','FL180 STD')]:
+            node = fromstring(f'<v><lowerLimit uom="{unit}">{value}</lowerLimit>'
+                              f'<lowerLimitReference>{ref}</lowerLimitReference></v>')
+            self.assertEqual(sua_limit(node, 'lower'), expected)
+        node = fromstring('<v><lowerLimit uom="FL">050</lowerLimit></v>')
+        self.assertIn('Unresolved',sua_limit(node,'lower'))
+        self.assertIn('overlying', e_limit({'UPPER_DESC':'AA','UPPER_VAL':'-9998'},'UPPER'))
+
+    def test_signed_arc_and_circle(self):
+        from extended_airspace import arc
+        start, *_, end = arc((-80,35), 3, 0, 90)
+        self.assertGreater(start[0], -80)
+        self.assertAlmostEqual(end[0],-80,places=5)
+        self.assertGreater(end[1],35)
+        # Preserve the long signed arc and close a circle exactly.
+        self.assertGreater(len(arc((-80,35),3,275,-15)),500)
+        circle = arc((-80,35),3)
+        self.assertEqual(circle[0],circle[-1])
+
+    def test_airway_crossing_does_not_span_the_world(self):
+        from extended_airspace import corridor, pieces
+        geoms=list(pieces(corridor((179.8,52),(-179.8,52),{})))
+        self.assertEqual(len(geoms),2)
+        for g in geoms:
+            west,east,_,_=g.GetEnvelope()
+            self.assertLess(east-west,1)

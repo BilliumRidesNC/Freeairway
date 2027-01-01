@@ -3,7 +3,7 @@ import 'package:latlong2/latlong.dart';
 import 'airspace_pack.dart';
 
 /// Ground-test only: intersections of the displayed Web Mercator route and
-/// full-resolution projected FAA rings. Not an operational trajectory.
+/// projected airspace preview rings. Not an operational trajectory.
 enum RouteCoverage { withinRegion, partial, outside, unsupported }
 
 enum AltitudeAssessment {
@@ -14,12 +14,20 @@ enum AltitudeAssessment {
 }
 
 class AirspaceEncounter {
-  final String id, name, airspaceClass, lower, upper, hours, remarks;
+  final String id,
+      name,
+      airspaceClass,
+      lower,
+      upper,
+      hours,
+      remarks,
+      definition;
   final bool exclusion;
   final List<List<LatLng>> spans;
   AirspaceEncounter(AirspaceFeature feature, this.spans)
       : id = feature.id,
         name = feature.name,
+        definition = feature.definition,
         airspaceClass = feature.airspaceClass,
         lower = feature.lower,
         upper = feature.upper,
@@ -27,11 +35,29 @@ class AirspaceEncounter {
         remarks = feature.remarks,
         exclusion = feature.exclusion;
 
+  bool get background =>
+      referenceLayers.contains(airspaceClass) ||
+      airspaceClass == 'A' ||
+      id.startsWith('E-HIGH-');
+  bool get highlight => !background && airspaceClass != 'E';
+
   AltitudeAssessment assess(double? feetMsl) {
     if (exclusion) return AltitudeAssessment.exclusion;
     if (feetMsl == null || !feetMsl.isFinite || feetMsl < 0) {
       return AltitudeAssessment.unresolved;
     }
+    if (referenceLayers.contains(airspaceClass) || id.startsWith('E-HIGH-')) {
+      return AltitudeAssessment.unresolved;
+    }
+    // An MSL value can rule out a lower bound. Never convert a flight level
+    // to MSL, or infer AGL from the airplane's cruise altitude alone.
+    if (airspaceClass == 'A') {
+      return lower == '18000 FT MSL' && feetMsl < 18000
+          ? AltitudeAssessment.outsideReportedMsl
+          : AltitudeAssessment.unresolved;
+    }
+    if (specialUse.contains(airspaceClass))
+      return AltitudeAssessment.unresolved;
     final floor = _msl(lower);
     final ceiling = _msl(upper, allowUnlimited: true);
     // A known upper or lower bound can rule out an overlap only when both

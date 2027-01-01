@@ -7,6 +7,15 @@ import '../models/airspace_pack.dart';
 import 'render_window.dart';
 
 Color airspaceColor(String cls) => switch (cls) {
+      'A' => const Color(0xFF80E7FF),
+      'E' => const Color(0xFFEB98FF),
+      'AWY' => const Color(0xFF9DE3D5),
+      'MOA' => const Color(0xFFFFAA58),
+      'P' => const Color(0xFFFF5757),
+      'R' => const Color(0xFFFF7E93),
+      'W' => const Color(0xFFFFDD60),
+      'ALERT' => const Color(0xFFFFD298),
+      'NSA' => const Color(0xFFC0B8FF),
       'B' => const Color(0xFF4D9BFF),
       'C' => const Color(0xFFCF62B4),
       _ => const Color(0xFF4D9BFF),
@@ -48,12 +57,13 @@ class OutlineCache {
           color: feature.exclusion
               ? Colors.amber
               : airspaceColor(feature.airspaceClass),
-          strokeWidth: 2.5,
+          strokeWidth:
+              const {'E', 'AWY'}.contains(feature.airspaceClass) ? 1.5 : 2.5,
           borderStrokeWidth: 0.6,
           borderColor: Colors.black54,
           pattern: feature.exclusion
               ? const StrokePattern.dotted()
-              : feature.airspaceClass == 'D'
+              : const {'D', 'E', 'MOA', 'AWY'}.contains(feature.airspaceClass)
                   ? StrokePattern.dashed(segments: const [8, 5])
                   : const StrokePattern.solid(),
         )
@@ -75,7 +85,9 @@ class OutlineCache {
     final next = <Polyline>[if (!pack.national) frame];
     for (final feature in pack.candidates(
         window.west, window.south, window.east, window.north)) {
-      if (!classes.contains(feature.airspaceClass)) continue;
+      // Reference lookups carry no independently verified map boundary.
+      if (feature.airspaceClass == 'RULE' ||
+          !classes.contains(feature.airspaceClass)) continue;
       final lines = _lines.putIfAbsent(feature, () => _build(feature));
       for (var i = 0; i < lines.length; i++) {
         final b = feature.boxes[i];

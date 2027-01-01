@@ -1,0 +1,55 @@
+{
+  "sources": {
+    "air": {
+      "file": "air.zip",
+      "url": "https://nfdc.faa.gov/webContent/28DaySub/2026-12-24/class_airspace_shape_files.zip",
+      "sha256": "f1853fe928bb25df346d170d2fdcc1422aaacc58ba9e741e25285e12f349e61c"
+    },
+    "NAV": {
+      "file": "NAV.zip",
+      "url": "https://nfdc.faa.gov/webContent/28DaySub/extra/24_Dec_2026_NAV_CSV.zip",
+      "sha256": "5497c81875e341db10b7eb611ecfe0398f299393917f2b9afb326e90ac92c842"
+    },
+    "FIX": {
+      "file": "FIX.zip",
+      "url": "https://nfdc.faa.gov/webContent/28DaySub/extra/24_Dec_2026_FIX_CSV.zip",
+      "sha256": "86337e2eae6603cd94dad9c1e5afdabda49980a1fb124f7762ee5c344c6c967e"
+    },
+    "AWY": {
+      "file": "24_Dec_2026_AWY_CSV.zip",
+      "url": "https://nfdc.faa.gov/webContent/28DaySub/extra/24_Dec_2026_AWY_CSV.zip",
+      "sha256": "acd3167dd18b9cfe045fc61f19f83c787d2404f5af4379fefdec29a2654171e8"
+    },
+    "saa": {
+      "file": "aixm5.0.zip",
+      "url": "https://nfdc.faa.gov/webContent/28DaySub/2026-12-24/aixm5.0.zip",
+      "sha256": "14c2ce2c8fd1e08450e5e8dfb4cd7f0cc3b4702b1c11898ee72d7fbf17e821d9"
+    },
+    "states": {
+      "file": "states.zip",
+      "url": "https://www2.census.gov/geo/tiger/GENZ2025/shp/cb_2025_us_state_500k.zip",
+      "sha256": "9cbfe171dad1555e11770c981d8f4db9e687a65c86f5bdae684eeb487e2e9b80"
+    },
+    "sea": {
+      "file": "sea.zip",
+      "url": "https://maritimeboundaries.noaa.gov/downloads/USMaritimeLimitsAndBoundariesSHP.zip",
+      "sha256": "48965b82bef1bc7611d94c2d52d4cd45ef5fd9e63897c650b00d9f739e9e11b6"
+    }
+  },
+  "counts": {
+    "B": 369,
+    "C": 340,
+    "D": 578,
+    "E": 4340,
+    "A": 22,
+    "MOA": 702,
+    "R": 531,
+    "W": 211,
+    "P": 13,
+    "ALERT": 62,
+    "NSA": 16,
+    "AWY": 824,
+    "RULE": 3
+  },
+  "exclusions": 239
+}

@@ -115,11 +115,14 @@ void main() {
       'generated FAA pack decodes and matches audited counts and control points',
       () async {
     final timer = Stopwatch()..start();
-    final pack = await compute(
+    final full = await compute(
         AirspacePack.decodeNational, await generated.readAsBytes());
     debugPrint(
         'National pack decode and index ${timer.elapsedMilliseconds} ms');
-    expect(pack.national, isTrue);
+    expect(full.national, isTrue);
+    final pack = full.subset(full.features
+        .where((f) => const {'B', 'C', 'D'}.contains(f.airspaceClass))
+        .toList());
     final all = pack.features
         .expand((f) => f.polygons)
         .expand((p) => p)

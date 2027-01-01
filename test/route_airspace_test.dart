@@ -124,7 +124,10 @@ void main() {
   });
   test('indexed route results match independent projected FAA intersections',
       () async {
-    final data = await AirspacePack.decodeNational(await actual.readAsBytes());
+    final full = await AirspacePack.decodeNational(await actual.readAsBytes());
+    final data = full.subset(full.features
+        .where((f) => const {'B', 'C', 'D'}.contains(f.airspaceClass))
+        .toList());
     // OGR/GEOS Intersects in EPSG:3857 against every B/C/D source feature.
     final controls =
         jsonDecode(File('test/fixtures/iv4c1-routes.json').readAsStringSync())

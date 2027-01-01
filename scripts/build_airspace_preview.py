@@ -199,3 +199,6 @@ if __name__ == "__main__":
         lock = Path(__file__).resolve().parents[1] / "docs/phase211-regional-lock.json"
         build(archive, args.output, pinned=args.archive is None,
               national=None if args.archive else json.loads(lock.read_text())["nationalAirspace"])
+        if not args.archive:
+            from extended_airspace import extend, fetch_inputs
+            extend(args.output, fetch_inputs(Path(temp), archive))

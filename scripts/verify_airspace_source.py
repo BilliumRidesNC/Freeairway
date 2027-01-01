@@ -25,7 +25,7 @@ def verify(archive):
         require(hashlib.file_digest(stream, "sha256").hexdigest() == lock["sha256"]["airspace"],
                 "Unrecognized shape archive")
     with gzip.open(ROOT / "assets/data/airspace_preview.json.gz") as stream:
-        rows = json.load(stream)["features"]
+        rows = [r for r in json.load(stream)["features"] if r["class"] in ("B","C","D")]
     records = {row["id"]: row for row in rows}
     require(len(records) == len(rows), "Duplicate IDs")
     source = ogr.Open(f"/vsizip/{archive.resolve()}/Shape_Files/Class_Airspace.shp")

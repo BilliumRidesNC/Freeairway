@@ -7,7 +7,36 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:latlong2/latlong.dart';
 
-/// Preview only. Coordinates are WGS84 GeoJSON longitude/latitude, unrounded.
+const inventory = {
+  'B': 369,
+  'C': 340,
+  'D': 578,
+  'E': 4340,
+  'A': 22,
+  'MOA': 702,
+  'R': 531,
+  'W': 211,
+  'P': 13,
+  'ALERT': 62,
+  'NSA': 16,
+  'AWY': 824,
+  'RULE': 3
+};
+const specialUse = {'MOA', 'P', 'R', 'W', 'ALERT', 'NSA'};
+const referenceLayers = {'RULE', 'AWY'};
+String airspaceLabel(String cls) => switch (cls) {
+      'P' => 'Prohibited',
+      'R' => 'Restricted',
+      'W' => 'Warning area',
+      'ALERT' => 'Alert area',
+      'NSA' => 'National security area',
+      'MOA' => 'Military operations area',
+      'AWY' => 'Class E airway reference',
+      'RULE' => 'Review required',
+      _ => 'Class $cls',
+    };
+
+/// Static US ground-test catalog. Jurisdiction and activity are not inferred.
 class AirspacePack {
   final DateTime effective;
   final DateTime expires;
@@ -31,12 +60,13 @@ class AirspacePack {
   // Search windows only, never national borders or claims of jurisdiction.
   // Keep Alaska split at the antimeridian and the island groups separate.
   static const windows = [
-    [-126.0, 23.0, -65.0, 50.0],
-    [-180.0, 50.0, -128.0, 73.0],
-    [170.0, 50.0, 180.0, 73.0],
-    [-179.0, 18.0, -154.0, 30.0],
-    [-68.5, 16.0, -63.0, 20.0],
-    [143.0, 12.0, 147.0, 17.0],
+    [-131.0, 23.0, -65.0, 50.0],
+    [-180.0, 48.0, -126.0, 83.0],
+    [160.0, 48.0, 180.0, 76.0],
+    [-180.0, 16.0, -150.0, 31.0],
+    [-100.0, 15.0, -61.0, 46.0],
+    [141.0, 9.0, 150.0, 22.0],
+    [-172.0, -16.0, -168.0, -12.0],
   ];
   Iterable<List<double>> get searchWindows => national ? windows : [bounds];
 
@@ -74,10 +104,10 @@ class AirspacePack {
   AirspacePack subset(List<AirspaceFeature> selected) =>
       AirspacePack._(effective, expires, bounds, selected, national: national);
 
-  // The 1,287 records are framed one per line within a valid JSON document.
+  // The records are framed one per line within a valid JSON document.
   // Stream them into packed double arrays without a national JSON object tree.
   static Future<AirspacePack> decodeNational(Uint8List compressed) async {
-    if (compressed.length > 72 * 1024 * 1024)
+    if (compressed.length > 144 * 1024 * 1024)
       throw const FormatException('Oversize pack');
     Iterable<List<int>> blocks() sync* {
       const step = 65536;
@@ -93,7 +123,17 @@ class AirspacePack {
         .transform(const LineSplitter());
     final features = <AirspaceFeature>[];
     final ids = <String>{};
-    const totals = {'B': 369, 'C': 340, 'D': 578};
+    final total = inventory.values.reduce((a, b) => a + b);
+    const sources = {
+      'air': 'f1853fe928bb25df346d170d2fdcc1422aaacc58ba9e741e25285e12f349e61c',
+      'NAV': '5497c81875e341db10b7eb611ecfe0398f299393917f2b9afb326e90ac92c842',
+      'FIX': '86337e2eae6603cd94dad9c1e5afdabda49980a1fb124f7762ee5c344c6c967e',
+      'AWY': 'acd3167dd18b9cfe045fc61f19f83c787d2404f5af4379fefdec29a2654171e8',
+      'saa': '14c2ce2c8fd1e08450e5e8dfb4cd7f0cc3b4702b1c11898ee72d7fbf17e821d9',
+      'states':
+          '9cbfe171dad1555e11770c981d8f4db9e687a65c86f5bdae684eeb487e2e9b80',
+      'sea': '48965b82bef1bc7611d94c2d52d4cd45ef5fd9e63897c650b00d9f739e9e11b6'
+    };
     final counts = <String, int>{};
     var vertices = 0, exclusions = 0;
     var header = false, done = false;
@@ -102,15 +142,16 @@ class AirspacePack {
     await for (final line in lines) {
       if (!header) {
         final meta = jsonDecode('${line}]}') as Map;
-        if (meta['schema'] != 2 ||
+        if (meta['schema'] != 3 ||
+            !mapEquals(Map<String, String>.from(meta['sources']), sources) ||
             meta['available'] != true ||
             meta['sourceSha256'] !=
                 'f1853fe928bb25df346d170d2fdcc1422aaacc58ba9e741e25285e12f349e61c' ||
             DateTime.parse(meta['effective']) != start ||
             DateTime.parse(meta['expires']) != end ||
-            meta['vertices'] != 4151323 ||
-            meta['exclusions'] != 5 ||
-            !mapEquals(Map<String, int>.from(meta['classCounts']), totals) ||
+            meta['bcdVertices'] != 4151323 ||
+            meta['exclusions'] != 239 ||
+            !mapEquals(Map<String, int>.from(meta['classCounts']), inventory) ||
             meta['features'] is! List ||
             (meta['features'] as List).isNotEmpty ||
             !listEquals(List<num>.from(meta['bounds']), [-180, -85, 180, 85])) {
@@ -124,7 +165,7 @@ class AirspacePack {
         done = true;
         continue;
       }
-      if (line.endsWith(',') != (features.length < 1286)) {
+      if (line.endsWith(',') != (features.length < total - 1)) {
         throw const FormatException('Invalid airspace frame');
       }
       final row = jsonDecode(
@@ -139,20 +180,22 @@ class AirspacePack {
             w[1] <= b.south &&
             w[2] >= b.east &&
             w[3] >= b.north)) {
-          throw const FormatException('Record outside indexed US regions');
+          throw FormatException('Outside indexed US regions ${f.id} $b');
         }
       }
       features.add(f);
-      for (final ring in f.polygons.single) {
-        vertices += ring.length;
+      if (const {'B', 'C', 'D'}.contains(f.airspaceClass)) {
+        for (final ring in f.polygons.single) {
+          vertices += ring.length;
+        }
       }
       if (f.exclusion) exclusions++;
       counts.update(f.airspaceClass, (n) => n + 1, ifAbsent: () => 1);
     }
     if (!done ||
-        !mapEquals(counts, totals) ||
+        !mapEquals(counts, inventory) ||
         vertices != 4151323 ||
-        exclusions != 5) {
+        exclusions != 239) {
       throw const FormatException('Incomplete national airspace');
     }
     return AirspacePack._(
@@ -216,7 +259,7 @@ class AirspacePack {
         : !now.isBefore(expires)
             ? 'EXPIRED'
             : 'Within date window';
-    return 'FAA airspace • $status\n${effective.toIso8601String().substring(0, 10)} – ${expires.toIso8601String().substring(0, 10)} (0901Z)\nUS B/C/D only • Ground test only';
+    return 'FAA airspace • $status\n${effective.toIso8601String().substring(0, 10)} – ${expires.toIso8601String().substring(0, 10)} (0901Z)\nStatic US preview • Activity unverified • Ground test';
   }
 
   Iterable<AirspaceFeature> at(LatLng p, Set<String> classes) => covers(p)
@@ -229,7 +272,14 @@ typedef RingBox = ({double south, double north, double west, double east});
 
 class AirspaceFeature {
   final List<RingBox> boxes;
-  final String id, name, airspaceClass, lower, upper, hours, remarks;
+  final String id,
+      name,
+      airspaceClass,
+      lower,
+      upper,
+      hours,
+      remarks,
+      definition;
   final bool exclusion;
   final List<List<List<LatLng>>> polygons;
   final List<List<LatLng>>? overview;
@@ -245,12 +295,13 @@ class AirspaceFeature {
       this.exclusion,
       this.polygons,
       this.boxes,
-      [this.overview]);
+      [this.overview,
+      this.definition = '']);
 
   factory AirspaceFeature.fromJson(Map<String, dynamic> json,
       {bool packed = false}) {
     final cls = json['class'] as String;
-    if (!{'B', 'C', 'D'}.contains(cls)) {
+    if (!inventory.containsKey(cls)) {
       throw const FormatException('Unsupported preview airspace class');
     }
     final geom = json['geometry'] as Map<String, dynamic>;
@@ -260,8 +311,23 @@ class AirspaceFeature {
       final rings = (geom['rings'] as List).map((r) => _PackedRing(r)).toList();
       final low =
           (geom['overview'] as List).map((r) => _PackedRing(r)).toList();
-      if (rings.isEmpty || low.length != rings.length)
+      if (rings.isEmpty || (low.isNotEmpty && low.length != rings.length))
         throw const FormatException('Missing rings');
+      final parts = List<int>.from(geom['parts'] ?? [rings.length]);
+      if (parts.any((n) => n < 1) ||
+          parts.fold<int>(0, (n, b) => n + b) != rings.length) {
+        throw const FormatException('Invalid polygon parts');
+      }
+      final polygons = <List<List<LatLng>>>[];
+      var i = 0;
+      for (final count in parts) {
+        polygons.add(rings.sublist(i, i + count));
+        i += count;
+      }
+      if (specialUse.contains(cls) &&
+          (json['definition'] as String).trim().isEmpty) {
+        throw const FormatException('Missing published SUA description');
+      }
       return AirspaceFeature._(
           json['id'],
           json['name'],
@@ -271,9 +337,10 @@ class AirspaceFeature {
           json['hours'],
           json['remarks'],
           json['exclusion'],
-          [rings],
+          polygons,
           [for (final r in rings) r.box],
-          low);
+          low.isEmpty ? null : low,
+          json['definition'] ?? '');
     }
     final coordinates = geom['coordinates'] as List;
     final parts = switch (geom['type']) {
