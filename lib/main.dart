@@ -44,6 +44,7 @@ import 'widgets/flight_weather_page.dart';
 import 'widgets/airspace_layer_controls.dart';
 
 part 'services/saved_route.dart';
+part 'widgets/waypoint_details.dart';
 
 void main() => runApp(const FreeAirwayApp());
 
@@ -89,6 +90,16 @@ class Waypoint {
   final String? runway;
   final String? freq;
   final String? elev;
+  final String? faaId;
+  final List<String> surfaces, omittedServices;
+  final String? navStatus, publicUse, restrictionFlag;
+
+  bool get canAdd => !isVor || publicUse == 'Y';
+  String get navLabel => [
+    if (!canAdd) publicUse == 'N' ? 'NON-PUBLIC' : 'PUBLIC USE UNKNOWN',
+    navStatus == null || navStatus!.isEmpty ? 'STATUS UNKNOWN' : navStatus!,
+    if (restrictionFlag == 'Y') 'Restriction flag set',
+  ].join(' • ');
 
   const Waypoint({
     required this.id,
@@ -101,6 +112,12 @@ class Waypoint {
     this.runway,
     this.freq,
     this.elev,
+    this.faaId,
+    this.surfaces = const [],
+    this.omittedServices = const [],
+    this.navStatus,
+    this.publicUse,
+    this.restrictionFlag,
   });
 
   String get weatherId => wxStationId ?? id;
@@ -116,6 +133,12 @@ class Waypoint {
         runway: j['runway'] as String?,
         freq: j['freq'] as String?,
         elev: j['elev'] as String?,
+        faaId: j['faaId'] as String?,
+        surfaces: List<String>.from(j['surfaces'] as List? ?? const []),
+        omittedServices: List<String>.from(j['omittedServices'] as List? ?? const []),
+        navStatus: j['navStatus'] as String?,
+        publicUse: j['publicUse'] as String?,
+        restrictionFlag: j['restrictionFlag'] as String?,
       );
 }
 
@@ -291,6 +314,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   List<String> _corridor = const [];
   Set<String> get _wxTargets => _liveWx.mapTargets;
   Map<String, String> _stateById = const {};
+  Map<String, String> _airportByLocalId = const {};
   int _searchGeneration = 0;
   List<RegionPack> _availablePacks = [];
   RegionSelection _selection = RegionSelection.restore(const [], const []);
@@ -404,7 +428,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   bool _showAirspace = false;
   bool _airspaceViewportOutside = false;
   String _chartExtent = 'Blank areas: no chart coverage.';
-  final Set<String> _airspaceClasses = {'B', 'C', 'D'};
+  final Set<String> _airspaceClasses = {'B', 'C', 'D', ...specialUse};
   static const double _airspaceMinZoom = 7;
   double? _cruiseMsl; // Session preview only; no implied default or saved-plan altitude.
   AirspacePack? _reviewPack;
@@ -594,6 +618,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           .toList();
       final cycle = decoded['cycle'] as String?;
       final index = Map<String, String>.from(decoded['stateById'] as Map);
+      final aliases = Map<String, String>.from(decoded['airportByLocalId'] as Map);
+      if (aliases.isEmpty || aliases.entries.any((e) =>
+          e.key.isEmpty || e.key == e.value || !index.containsKey(e.value))) {
+        throw const FormatException('Invalid airport identifier index');
+      }
       final states = packs.map((p) => p.state).toSet();
       if (databaseCurrency(cycle, DateTime.now()) == DatabaseCurrency.unknown ||
           packs.isEmpty || states.length != packs.length || index.isEmpty ||
@@ -609,6 +638,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         _nasrCycle = cycle;
         _availablePacks = packs;
         _stateById = index;
+        _airportByLocalId = aliases;
         _selection = RegionSelection.restore(packs.map((p) => p.state), savedStates ?? const []);
       });
       await _reloadActivePacks();
@@ -634,6 +664,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final ids = items.map((w) => w.id).toSet();
     if (items.length != pack.count || ids.length != items.length ||
         items.any((w) => w.id.trim().isEmpty || _stateById[w.id] != pack.state ||
+            (w.faaId != null && _airportByLocalId[w.faaId] != w.id) ||
             !validPosition(w.pos))) {
       throw const FormatException('Regional pack data mismatch');
     }
@@ -815,6 +846,16 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
   void _addWaypointSafely(Waypoint w, {bool showSnack = false}) {
     if (!_canEditRoute()) return;
+    if (!w.canAdd) {
+      setState(() {
+        _selected = w;
+        _activeTab = _SheetTab.airport;
+        _sheetExpanded = true;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${w.id} • ${w.navLabel}. Route unchanged.')));
+      return;
+    }
     if (_route.isNotEmpty && _route.last.id == w.id) return;
     final insertIndex = _route.length;
     setState(() => _route.add(w));
@@ -1158,104 +1199,49 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final q = raw.trim().toLowerCase();
     if (q.isEmpty) return;
 
-    final exact = _activeWaypoints.where((w) => w.id.toLowerCase() == q).toList();
-    final state = _stateById[q.toUpperCase()];
-    if (exact.isEmpty && state != null) {
-      // Load just the matching pack without enabling its markers or weather.
-      try {
-        final pack = _availablePacks.singleWhere((p) => p.state == state);
-        final points = await _readRegionPack(pack);
-        exact.add(points.singleWhere((w) => w.id == q.toUpperCase()));
-      } catch (_) {
-        if (mounted && generation == _searchGeneration && _searchCtrl.text == raw) {
-          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text('Could not verify $state waypoint data. Route unchanged.')));
-        }
-        return;
+    bool current() => mounted && generation == _searchGeneration && _searchCtrl.text == raw;
+    List<Waypoint> matches;
+    try {
+      matches = await exactWaypointMatches(q, _stateById, _airportByLocalId,
+          _activeWaypoints, (ids) => loadRoutePoints(ids, _availablePacks, _stateById, _readRegionPack));
+    } catch (_) {
+      if (current()) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Could not verify every match. Route unchanged.')));
       }
-      if (!mounted || generation != _searchGeneration || _searchCtrl.text != raw) return;
-    }
-    if (exact.isNotEmpty) {
-      setState(() {
-        _selected = exact.first;
-        _activeTab = _SheetTab.route;
-      });
-      _addWaypointSafely(exact.first, showSnack: true);
-      _searchCtrl.clear();
       return;
     }
-
-    final matches = _activeWaypoints
-        .where((w) =>
-            w.id.toLowerCase().contains(q) ||
-            w.city.toLowerCase().contains(q) ||
-            w.name.toLowerCase().contains(q))
-        .toList();
-
-    if (matches.length == 1) {
-      setState(() {
-        _selected = matches.first;
-        _activeTab = _SheetTab.route;
-      });
-      _addWaypointSafely(matches.first, showSnack: true);
-      _searchCtrl.clear();
-    } else if (matches.length > 1) {
-      showModalBottomSheet(
-        context: context,
-        backgroundColor: const Color(0xFF101820),
-        builder: (_) => SafeArea(
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxHeight: MediaQuery.of(context).size.height * 0.55,
-            ),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '${matches.length} MATCHES FOR "${raw.trim().toUpperCase()}"',
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white54),
-                  ),
-                  const SizedBox(height: 8),
-                  Expanded(
-                    child: ListView.builder(
-                      itemCount: matches.length,
-                      itemBuilder: (_, idx) {
-                        final w = matches[idx];
-                        return ListTile(
-                          leading: _catPill(w),
-                          title: Text('${w.id} — ${w.name}',
-                              style: const TextStyle(fontWeight: FontWeight.bold)),
-                          subtitle: Text(w.city),
-                          onTap: () {
-                            Navigator.pop(context);
-                            setState(() {
-                              _selected = w;
-                              _activeTab = _SheetTab.route;
-                            });
-                            _addWaypointSafely(w, showSnack: true);
-                            _searchCtrl.clear();
-                          },
-                        );
-                      },
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      );
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('No waypoint found for "$raw"'),
-          duration: const Duration(seconds: 2),
-        ),
-      );
+    if (!mounted || !current()) return;
+    if (matches.isEmpty) {
+      matches = _activeWaypoints.where((w) =>
+          w.id.toLowerCase().contains(q) ||
+          w.city.toLowerCase().contains(q) ||
+          w.name.toLowerCase().contains(q)).toList();
     }
+    if (matches.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('No waypoint found for "$raw"'),
+        duration: const Duration(seconds: 2),
+      ));
+      return;
+    }
+    final selected = matches.length == 1 ? matches.single :
+        await showModalBottomSheet<Waypoint>(
+          context: context,
+          isScrollControlled: true,
+          backgroundColor: const Color(0xFF101820),
+          builder: (context) => ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.7),
+            child: WaypointChoices(q.toUpperCase(), matches),
+          ),
+        );
+    if (!mounted || !current() || selected == null) return;
+    setState(() {
+      _selected = selected;
+      _activeTab = _SheetTab.route;
+    });
+    _addWaypointSafely(selected, showSnack: true);
+    _searchCtrl.clear();
   }
 
   Widget _floatingControl({
@@ -1366,7 +1352,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                     bounds.southWest.longitude, bounds.northEast.latitude, bounds.northEast.longitude);
                 final pack = _airspacePack;
                 final outside = pack != null &&
-                    (!pack.covers(bounds.southWest) || !pack.covers(bounds.northEast));
+                    !pack.coversBox(bounds.southWest.longitude, bounds.southWest.latitude,
+                        bounds.northEast.longitude, bounds.northEast.latitude);
                 if (mounted && ((pos.zoom - _zoom).abs() >= 0.25 ||
                     (pos.zoom * 2).floor() != (_zoom * 2).floor() ||
                     centerPack != _centerPack || extent != _chartExtent || outside != _airspaceViewportOutside ||
@@ -1415,22 +1402,14 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
               if (_route.length >= 2)
                 PolylineLayer(
                   polylines: [
-                    Polyline(
-                      points: _route.map((w) => w.pos).toList(),
-                      strokeWidth: 4.0,
-                      color: const Color(0xFFFF2EE6),
-                    ),
-                    if (_highlightedLegIndex != null &&
-                        _highlightedLegIndex! >= 0 &&
-                        _highlightedLegIndex! < _route.length - 1)
-                      Polyline(
-                        points: [
-                          _route[_highlightedLegIndex!].pos,
-                          _route[_highlightedLegIndex! + 1].pos,
-                        ],
-                        strokeWidth: 6.0,
-                        color: const Color(0xFF00E5FF),
-                      ),
+                    for (var i = 1; i < _route.length; i++)
+                      for (final segment in mapLeg(_route[i - 1].pos, _route[i].pos))
+                        Polyline(
+                          points: segment,
+                          strokeWidth: _highlightedLegIndex == i - 1 ? 6.0 : 4.0,
+                          color: _highlightedLegIndex == i - 1
+                              ? const Color(0xFF00E5FF) : const Color(0xFFFF2EE6),
+                        ),
                   ],
                 ),
               if (_showAirspace && _zoom >= _airspaceMinZoom && _routeReview != null) ...[
@@ -1460,8 +1439,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                     child: GestureDetector(
                       onTap: () {
                         if (_tapToAdd) {
-                          _addWaypointSafely(w, showSnack: true);
                           setState(() => _activeTab = _SheetTab.route);
+                          _addWaypointSafely(w, showSnack: true);
                         } else {
                           setState(() {
                             _selected = w;
@@ -1692,7 +1671,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       if (_showAirspace && air != null) ...[
         if (now.isBefore(air.effective) || !now.isBefore(air.expires)) air.notice(now).split('\n').first,
         if (_airspaceViewportOutside) 'Incomplete airspace coverage',
-        _zoom < _airspaceMinZoom ? 'Zoom in for B/C/D only' : 'B/C/D only • Amber: possible overlap',
+        _zoom < _airspaceMinZoom ? 'Zoom in for US airspace' : 'Static only • Activity and TFRs unverified',
       ],
     ].join('\n');
     return MapInfoPanel(
@@ -1715,10 +1694,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           if (_showAirspace && _airspacePack != null)
             Text(
               '${_airspacePack!.notice(now)}\n'
-              '${_zoom < _airspaceMinZoom ? "Zoom in to display boundaries" : "B/C/D only • Tap inside outlines"}\n'
-              '${_airspaceViewportOutside ? "VIEW EXTENDS BEYOND COVERAGE — incomplete" : "Outside outlined regional coverage: incomplete"}\n'
-              'Class E, special-use & SFRA/FRZ not shown\n'
-              'Amber route: possible or unresolved preview overlap',
+              '${_zoom < _airspaceMinZoom ? "Zoom in to display boundaries" : "Tap to inspect selected layers"}\n'
+              '${_airspaceViewportOutside ? "VIEW EXTENDS BEYOND COVERAGE — incomplete" : "US records only • Foreign airspace excluded"}\n'
+              'Offshore and airway limits partial • No TFRs or SFRA/FRZ\n'
+              'Amber marks B/C/D and special-use encounters',
               style: const TextStyle(fontSize: 9.5, color: Colors.amberAccent)),
         ],
       ),
@@ -1980,7 +1959,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             leading: _catPill(_route[i]),
             title: Text('${_route[i].id} — ${_route[i].name}',
                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-            subtitle: Text(_route[i].city, style: const TextStyle(fontSize: 11)),
+            subtitle: Text(_route[i].isVor
+                ? '${_route[i].city} • ${_route[i].navLabel}' : _route[i].city,
+                style: TextStyle(fontSize: 11, color: _route[i].isVor ? Colors.amberAccent : null)),
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -2057,7 +2038,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     if (pack == null || points.length < 2) return;
     _reviewTimer = Timer(const Duration(milliseconds: 180), () async {
       try {
-        final result = await compute(reviewRouteAirspace, RouteAirspaceRequest(pack, points));
+        final result = await compute(reviewRouteAirspace, RouteAirspaceRequest.indexed(pack, points));
         if (mounted && generation == _reviewGeneration) {
           setState(() => _routeReview = result);
         }
@@ -2072,6 +2053,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   Iterable<List<LatLng>> _reviewSpans() sync* {
     for (final leg in _routeReview ?? const <LegAirspaceReview>[]) {
       for (final encounter in leg.encounters) {
+        if (!encounter.highlight) continue;
         final assessment = encounter.assess(_cruiseMsl);
         if (assessment == AltitudeAssessment.possibleOverlap ||
             assessment == AltitudeAssessment.unresolved) {
@@ -2093,10 +2075,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final reviews = _routeReview;
     if (reviews == null || index >= reviews.length) return const SizedBox.shrink();
     final review = reviews[index];
+    final broader = review.encounters.where((e) => !e.highlight).toList();
     final coverage = switch (review.coverage) {
-      RouteCoverage.withinRegion => 'Within regional selection envelope',
-      RouteCoverage.partial => 'Partial regional coverage — only covered portion reviewed',
-      RouteCoverage.outside => 'Outside regional coverage — not reviewed',
+      RouteCoverage.withinRegion => 'US static review • Check international limits',
+      RouteCoverage.partial => 'Partial US review • Check missing areas',
+      RouteCoverage.outside => 'Outside US search areas — not reviewed',
       RouteCoverage.unsupported => 'Route geometry unsupported — not reviewed',
     };
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -2104,20 +2087,45 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       Text(coverage, style: const TextStyle(fontSize: 10.5, color: Colors.white60)),
       if (review.encounters.isEmpty &&
           (review.coverage == RouteCoverage.withinRegion || review.coverage == RouteCoverage.partial))
-        const Text('No B/C/D record intersections in reviewed segment. Not a clearance.',
+        const Text('No catalog matches here. Coverage is incomplete. Verify FAA sources.',
             style: TextStyle(fontSize: 10.5, color: Colors.white60)),
-      for (final encounter in review.encounters) ...[
+      for (final encounter in review.encounters.where((e) => e.highlight))
+        _encounterDetails(encounter),
+      if (broader.any((e) => e.id.startsWith('REF-AW-')))
+        const Text('Airway limits need review • Check FAA chart and designation',
+            style: TextStyle(fontSize: 11, color: Colors.amberAccent)),
+      if (broader.any((e) => e.airspaceClass == 'RULE' && !e.id.startsWith('REF-AW-')))
+        const Text('Class A boundary unresolved • Check FAA designation',
+            style: TextStyle(fontSize: 11, color: Colors.amberAccent)),
+      if (broader.isNotEmpty)
+        ExpansionTile(
+          key: ValueKey((index, review)),
+          tilePadding: EdgeInsets.zero,
+          title: Text('Class A, E and references (${broader.length})',
+              style: const TextStyle(fontSize: 12, color: Colors.white)),
+          children: [for (final e in broader) _encounterDetails(e)],
+        ),
+    ]);
+  }
+
+  Widget _encounterDetails(AirspaceEncounter encounter) =>
+      Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         const SizedBox(height: 5),
-        Text('Class ${encounter.airspaceClass} • ${encounter.name}',
+        Text('${airspaceLabel(encounter.airspaceClass)} • ${encounter.name}',
             style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
         Text(_assessmentLabel(encounter), style: const TextStyle(fontSize: 11, color: Colors.amberAccent)),
-        Text('${encounter.lower} → ${encounter.upper} • Hours: ${encounter.hours}',
+        Text('${encounter.lower} → ${encounter.upper} • ${encounter.hours}',
             style: const TextStyle(fontSize: 10.5, color: Colors.white70)),
         if (encounter.remarks.isNotEmpty)
           Text(encounter.remarks, style: const TextStyle(fontSize: 10.5, color: Colors.white60)),
-      ],
-    ]);
-  }
+        if (encounter.definition.isNotEmpty) _publishedText(encounter.definition),
+      ]);
+
+  Widget _publishedText(String text) => ExpansionTile(
+    tilePadding: EdgeInsets.zero,
+    title: const Text('Published FAA description', style: TextStyle(fontSize: 12)),
+    children: [SelectableText(text, style: const TextStyle(fontSize: 12))],
+  );
 
   Widget _buildWindInputs(ManualWind? wind, WindRouteTotals totals) {
     final edited = _trip.editedUtc;
@@ -2431,7 +2439,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         const SizedBox(height: 4),
         Text(_airspacePack?.notice(DateTime.now().toUtc()) ?? 'Airspace data unavailable in this build.',
             style: const TextStyle(fontSize: 10.5, color: Colors.amberAccent)),
-        const Text('All regional B/C/D records, independent of class filters. Displayed straight map legs only; not geodesic, terrain, climb/descent, active status or clearance. Class E, special-use airspace and SFRA/FRZ excluded. Verify current FAA sources and NOTAMs. Enable airspace overlay to see amber portions.',
+        const Text('Reviews all loaded classes along straight map legs regardless of filters. Amber marks B/C/D and special-use encounters only. Expand A/E for altitude rules and FAA chart references. Offshore and border coverage is partial. Terrain, pressure, activity, TFRs and SFRA/FRZ unverified. No clearance implied. Verify FAA sources and NOTAMs.',
             style: TextStyle(fontSize: 10.5, color: Colors.white60)),
         if (_route.length >= 2 && _airspacePack != null && _routeReview == null)
           Text(_reviewFailed ? 'Airspace calculation unavailable.' : 'Reviewing route…',
@@ -2546,6 +2554,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         ),
         const SizedBox(height: 2),
         Text('${w.name} • ${w.city}', style: const TextStyle(color: Colors.white70, fontSize: 12.5)),
+        WaypointDetails(w),
         if (!w.isVor) ...[
           Text('Marker category: ${w.airportType.label} • Not runway suitability or access permission',
             style: const TextStyle(fontSize: 11, color: Colors.white70)),
@@ -2586,16 +2595,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
               _stat('ALTIMETER', wx.altimeter ?? 'N/A'),
               _stat('VIS', wx.visibility ?? 'N/A'),
               _stat('CEILING', wx.ceiling ?? 'N/A'),
-              _stat('RWY', w.runway ?? 'N/A'),
-              _stat('FREQ', w.freq ?? 'N/A'),
             ],
           ),
-        ] else ...[
-          const SizedBox(height: 8),
-          _stat('FREQUENCY', w.freq ?? 'N/A'),
         ],
         const SizedBox(height: 10),
-        SizedBox(
+        if (w.canAdd) SizedBox(
           width: double.infinity,
           child: ElevatedButton(
             onPressed: () {
@@ -2626,11 +2630,19 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final pack = _airspacePack;
     if (pack == null || !pack.covers(point)) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Outside available regional airspace coverage. Verify official FAA data.')));
-      return; // No detail claims outside the regional preview.
+        content: Text('Outside US airspace search areas. Verify official FAA data.')));
+      return; // No detail claims outside US search areas.
     }
-    final matches = pack.at(point, _airspaceClasses).toList();
-    if (matches.isEmpty) return;
+    final matches = pack.at(point, {
+      ..._airspaceClasses,
+      if (_airspaceClasses.contains('A') || _airspaceClasses.contains('AWY')) 'RULE',
+    }).where((f) => f.airspaceClass != 'RULE' ||
+        _airspaceClasses.contains(f.id.startsWith('REF-AW-') ? 'AWY' : 'A')).toList();
+    if (matches.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('No selected layer matches. Coverage and restrictions remain unverified.')));
+      return;
+    }
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -2649,16 +2661,17 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                   IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close)),
                 ]),
                 Text(pack.notice(DateTime.now().toUtc()), style: const TextStyle(color: Colors.amberAccent)),
-                const Text('Selected B/C/D records only. Boundaries, hours and NOTAMs must be checked against official FAA sources. No clearance or airspace status is inferred.'),
+                const Text('Selected static layers only. Offshore and airway coverage is partial. Check published limits, conditions, hours and NOTAMs. Activity unverified.'),
                 for (final feature in matches) ...[
                   const Divider(),
-                  Text('Class ${feature.airspaceClass} • ${feature.name}',
+                  Text('${airspaceLabel(feature.airspaceClass)} • ${feature.name}',
                       style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: airspaceColor(feature.airspaceClass))),
-                  if (feature.exclusion) const Text('FAA exclusion record — not an included airspace volume', style: TextStyle(color: Colors.amberAccent)),
+                  if (feature.exclusion) const Text('Exclusion • verify altitude, conditions and parent volume', style: TextStyle(color: Colors.amberAccent)),
                   Text('Lower: ${feature.lower}'),
                   Text('Upper: ${feature.upper}'),
                   Text('Hours: ${feature.hours}'),
                   if (feature.remarks.isNotEmpty) Text(feature.remarks),
+                  if (feature.definition.isNotEmpty) _publishedText(feature.definition),
                 ],
               ],
             ),
@@ -2830,7 +2843,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                       style: TextStyle(color: Colors.amberAccent)),
                 const Text('Weather • Hollow gray: not yet retrieved or no eligible station. Filled gray: no usable report. Amber: cached, stale or failed. The national weather index includes hidden states within 25 NM of mapped legs.',
                     style: TextStyle(fontSize: 12, color: Colors.white70)),
-                const Text('Airport regions affect airport/navaid discovery; airspace uses its separate regional envelope. DC accompanies VA. B/C/D only; Class E, special-use and Washington SFRA/FRZ not represented. Verify official FAA data before flight.',
+                const Text('Airport regions affect airport/navaid discovery only. DC accompanies VA. US airspace layers are independent of these settings. TFRs and Washington SFRA/FRZ omitted. Activity unverified. Verify official FAA data before flight.',
                     style: TextStyle(fontSize: 11, color: Colors.white70)),
                 if (_availablePacks.isNotEmpty) ...[
                   Text(
@@ -2839,7 +2852,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                   ),
                   const SizedBox(height: 4),
                   if (_stateById.isNotEmpty)
-                    const Text('50 states + DC • Search by exact airport or VOR ID nationwide. Enable states for markers and name search. With 6+ regions, weather refresh prioritizes the route and up to 300 stations near map center. Charts and airspace remain regional.',
+                    const Text('50 states + DC • Search by exact airport or VOR ID nationwide. Enable states for markers and name search. With 6+ regions, weather refresh prioritizes the route and up to 300 stations near map center. Sectional charts remain regional.',
                       style: TextStyle(fontSize: 12, color: Colors.white70)),
                   RegionControls(
                     initial: draft ?? _selection,

@@ -1,11 +1,36 @@
+import gzip
 import json
+from pathlib import Path
 import unittest
 from datetime import datetime
-from scripts.verify_alpha_apk import check_dates
+from scripts.verify_alpha_apk import check_airspace, check_dates
 from scripts.check_test_run import check
 
 
 class AlphaGate(unittest.TestCase):
+    def test_regional_pack_cannot_pass_national_gate(self):
+        with self.assertRaisesRegex(ValueError, 'Wrong national'):
+            check_airspace(dict(schema=1, available=True, classCounts={'B': 1}, features=[{}]))
+
+    def test_national_asset_if_generated(self):
+        path = Path('assets/data/airspace_preview.json.gz')
+        if not path.exists():
+            self.skipTest('Requires generated airspace')
+        with gzip.open(path) as stream:
+            air = json.load(stream)
+        check_airspace(air)
+        with self.assertRaisesRegex(ValueError, 'incomplete'):
+            check_airspace(dict(air, features=air['features'][:-1]))
+        airway = next(r for r in air['features'] if r['class']=='AWY')
+        oid = airway['chartIds'][0]
+        airway['chartIds'][0] = 5139
+        with self.assertRaisesRegex(ValueError, 'airway chart'):
+            check_airspace(air)
+        airway['chartIds'][0] = oid
+        air['features'][0]['geometry']['rings'][0] = ''
+        with self.assertRaisesRegex(ValueError, 'Truncated'):
+            check_airspace(air)
+
     def test_window(self):
         air = dict(effective='2026-12-24T09:01:00Z', expires='2027-01-21T09:01:00Z')
         chart = dict(air, expires='2027-02-18T09:01:00Z')

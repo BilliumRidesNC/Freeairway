@@ -66,6 +66,17 @@ class NasrTests(unittest.TestCase):
         self.assertEqual(result["NC"][0]["runway"], "5,501 ft (physical max)")
         self.assertIsNone(result["NC"][0]["freq"])
 
+    def test_airport_elevation_preserves_fractional_feet(self):
+        base = dict(EFF_DATE=self.cycle, SITE_NO="52345", SITE_TYPE_CODE="A",
+                    ARPT_STATUS="O", STATE_CODE="NC", ICAO_ID="", LAT_DECIMAL="35",
+                    LONG_DECIMAL="-80", ARPT_NAME="TEST", CITY="TEST CITY")
+        values = ["925.5", "1026.2", "-21.8", "0", "500.0", "", "N/A", "NaN", "inf"]
+        rows = [dict(base, ARPT_ID=str(i), ELEV=v) for i, v in enumerate(values)]
+        data = load_airports(self.csv("APT_BASE.csv", rows), {}, {}, {"NC"}, self.cycle)
+        self.assertEqual([w["elev"] for w in data["NC"]],
+                         ["925.5 ft", "1,026.2 ft", "-21.8 ft", "0 ft", "500 ft",
+                          None, None, None, None])
+
     def test_airport_display_classification(self):
         base = dict(SITE_NO="12345", SITE_TYPE_CODE="A", FACILITY_USE_CODE="PU",
                     OWNERSHIP_TYPE_CODE="PR")

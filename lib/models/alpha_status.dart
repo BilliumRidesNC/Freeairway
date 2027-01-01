@@ -66,7 +66,7 @@ class AlphaStatus {
   String get registryLabel => registry == null ? 'Unavailable' :
       '${utcLabel(registry!).substring(0,10)}${registry!.isAfter(now) ? " • future date" : ""}';
   Map<String,DataWindow> get windows => {
-    'Airports & navaids':nasr, 'Regional airspace':airspace, 'VFR sectionals':charts,
+    'Airports & navaids':nasr, 'US static airspace':airspace, 'VFR sectionals':charts,
   };
   String get report => [
     'FreeAirway 2.23E • Android ground test • build $build • $revision',

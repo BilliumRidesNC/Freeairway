@@ -16,6 +16,7 @@ import argparse
 import csv
 import json
 import os
+import re
 from collections import defaultdict
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
@@ -33,6 +34,17 @@ def safe_float(val):
 def safe_int(val):
     number = safe_float(val)
     return int(number) if number is not None and number.is_integer() else None
+
+
+def format_elevation(value):
+    """Preserve FAA decimal feet without changing integer-only runway parsing."""
+    text = (value or "").strip()
+    if not re.fullmatch(r"[+-]?[0-9]+(?:\.[0-9]+)?", text):
+        return None
+    number = Decimal(text)
+    if number == number.to_integral_value():
+        return f"{int(number):,} ft"
+    return f"{number:,f} ft"
 
 
 def field(row, name):
@@ -98,22 +110,25 @@ def load_airport_frequencies(frq_path, cycle):
             continue
         try:
             mhz = Decimal(field(row, "FREQ"))
-            if not mhz.is_finite() or not 100 <= mhz <= 400:
-                continue
-            if mhz != mhz.quantize(Decimal("0.001")):
+            if mhz.is_finite() and 100 <= mhz <= 400 and mhz == mhz.quantize(Decimal("0.001")):
+                frequencies[key][use].add(mhz)
                 continue
         except InvalidOperation:
-            continue
-        frequencies[key][use].add(mhz)
-    if not frequencies:
+            pass
+        frequencies[key]["omitted"].add(use)
+    if not any(v.get("CTAF") or v.get("UNICOM") for v in frequencies.values()):
         raise ValueError("No labeled CTAF/UNICOM assignments found")
     return frequencies
 
 
-def airport_frequency(row, frequencies):
+def airport_assignments(row, frequencies):
     key = (field(row, "STATE_CODE"), field(row, "ARPT_ID"),
            SITE_TYPES.get(field(row, "SITE_TYPE_CODE"), ""))
-    assigned = frequencies.get(key, {})
+    return frequencies.get(key, {})
+
+
+def airport_frequency(row, frequencies):
+    assigned = airport_assignments(row, frequencies)
     # Do not substitute UNICOM for CTAF without making the service explicit.
     return "; ".join(
         f"{use} " + "/".join(f"{v:.3f}" for v in sorted(assigned[use])) + " MHz"
@@ -124,7 +139,7 @@ def airport_frequency(row, frequencies):
 # Display-only classification; never infer access or surface from identifiers.
 # FAA APT_BASE FACILITY_USE_CODE is independent of OWNERSHIP_TYPE_CODE.
 MILITARY_OWNERS = {"MA", "MN", "MR", "CG"}
-PAVED = {"ASPH", "CONC", "ASPH-CONC", "CONC-ASPH", "PEM", "ASPH-TRTD", "CONC-TRTD"}
+PAVED = {"ASPH", "CONC", "ASPH-CONC", "CONC-ASPH"}
 UNPAVED_PARTS = {"TURF", "GRASS", "DIRT", "GRVL", "GRAVEL", "SAND", "CLAY", "SOD", "CALICHE", "TRTD"}
 
 
@@ -193,14 +208,18 @@ def load_airports(apt_path, longest_runways, frequencies, target_states, cycle, 
         city = (row.get("CITY") or "").strip().title()
         city_label = f"{city}, {state}" if city else state
 
-        elev_val = safe_int(row.get("ELEV"))
-        elev_str = f"{elev_val:,} ft" if elev_val is not None else None
+        elev_str = format_elevation(row.get("ELEV"))
 
         freq = airport_frequency(row, frequencies)
         length = longest_runways.get(site_key(row))
+        omitted = airport_assignments(row, frequencies).get("omitted")
+        codes = sorted((surfaces or {}).get(site_key(row), set()))
 
         by_state[state].append({
             "id": wp_id,
+            **({"faaId": lid} if lid and lid != wp_id else {}),
+            **({"omittedServices": sorted(omitted)} if omitted else {}),
+            "surfaces": codes,
             "wxStationId": icao if icao else None,
             "name": name,
             "city": city_label,
@@ -221,7 +240,7 @@ def load_navaids(nav_path, target_states, cycle):
     by_state = defaultdict(list)
     allowed_types = {"VOR", "VORTAC", "VOR/DME"}
     required = {"NAV_TYPE", "STATE_CODE", "NAV_ID", "LAT_DECIMAL", "LONG_DECIMAL",
-                "NAME", "CITY", "FREQ", "NAV_STATUS"}
+                "NAME", "CITY", "FREQ", "NAV_STATUS", "PUBLIC_USE_FLAG", "RESTRICTION_FLAG"}
     for row in read_cycle_csv(nav_path, cycle, required):
         nav_type = (row.get("NAV_TYPE") or "").strip().upper()
         if nav_type not in allowed_types or field(row, "NAV_STATUS") == "SHUTDOWN":
@@ -247,6 +266,9 @@ def load_navaids(nav_path, target_states, cycle):
 
         by_state[state].append({
             "id": nav_id,
+            "navStatus": field(row, "NAV_STATUS"),
+            "publicUse": field(row, "PUBLIC_USE_FLAG"),
+            "restrictionFlag": field(row, "RESTRICTION_FLAG"),
             "wxStationId": None,
             "name": f"{name} {nav_type}",
             "city": city_label,
